@@ -111,6 +111,7 @@ test('buildUpdatePackages writes the meta, a full zip, an incremental zip and th
     const written = await buildUpdatePackages(archiver, {
         appDir: v2, distDir: dist, meta: meta2, baseMetas: { 'v1.0.0': meta1, 'v2.0.0': meta1 },
         notes: '- new', deltaCount: 3, deltaMaxRatio: 0.7, log: message => logs.push(message),
+        fullExtra: { 'app.cmd': '@echo off\r\n' },
     });
     assert.deepStrictEqual(written.map(file => path.basename(file)), [
         'app-win32-p-package-v1.1.0.json', 'app-win32-p-full-v1.1.0.zip',
@@ -126,6 +127,11 @@ test('buildUpdatePackages writes the meta, a full zip, an incremental zip and th
     // The incremental zip is far smaller: python/lib.py did not change.
     assert.ok(index.deltas[0].size < index.full.size);
     assert.deepStrictEqual(readBaseMetasFromDir(dist, packageNames('app', 'win32', 'p'))['v1.1.0'].version, 'v1.1.0');
+    // The run cmd is in the full zip only, outside the file list installs are checked against.
+    // Entry names are stored uncompressed in the zip's headers.
+    assert.ok(fs.readFileSync(path.join(dist, 'app-win32-p-full-v1.1.0.zip')).includes('app.cmd'));
+    assert.ok(!('app.cmd' in meta2.files));
+    assert.ok(!fs.readFileSync(path.join(dist, 'app-win32-p-delta-v1.0.0-v1.1.0.zip')).includes('app.cmd'));
 });
 
 test('buildUpdatePackages skips an incremental package that changes most files', async () => {

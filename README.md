@@ -216,7 +216,7 @@ For each profile, `pyappify_dist/` gets:
 | File | What it is |
 |---|---|
 | `my-app-win32-release-update.json` | The index: version, release notes, the full package and the incremental ones, with sizes and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
-| `my-app-win32-release-full-v1.2.0.zip` | The full package: the app folder (`python` and `working`) and `pyappify-package.json`. |
+| `my-app-win32-release-full-v1.2.0.zip` | The full package: the app folder (`python` and `working`), `pyappify-package.json`, and `my-app.cmd` and `my-app-updater.cmd` to run and update the app from the unpacked folder. MirrorChyan hands this zip out as the app's download. |
 | `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count` (default 1). Only installs on pyappify 1.0.24-1.0.25 need them. |
 | `my-app-win32-release-package-v1.2.0.json` | The version's file list (size and sha256 of every file). Later builds download it to build their incremental packages, so keep it in the release. |
 

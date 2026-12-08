@@ -215,3 +215,19 @@ test('buildPackageUpdaterCmd runs the package updater and restarts through the r
     const inlined = buildPackageUpdaterCmd({ appName: 'my-app', profileName: 'release', runCmdName: 'my-app.cmd', inlinedPyappify: true });
     assert.ok(inlined.includes('set "PYTHONPATH=%~dp0data\\apps\\my-app\\working"\r\n'));
 });
+
+test('app folder cmds run and update the app from the unpacked full update package', () => {
+    const { buildPackageUpdaterCmd, buildRunCmd } = require('./package-zip');
+    const run = buildRunCmd({ appName: 'my-app', profileName: 'release', scriptRelPath: 'working\\main.py',
+        usePythonw: true, appFolder: true });
+    assert.ok(run.includes('cd /d "%~dp0.\\working"\r\n'));
+    assert.ok(run.includes('start "" "%~dp0.\\python\\pythonw.exe" "%~dp0working\\main.py" %*\r\n'));
+    // No launcher app.json in the full package: pyappify must not look for one.
+    assert.ok(run.includes('set "PYAPPIFY_APP_JSON_PATH="\r\n'));
+    assert.ok(!run.includes('data\\apps'));
+    const updater = buildPackageUpdaterCmd({ appName: 'my-app', profileName: 'release', runCmdName: 'my-app.cmd',
+        inlinedPyappify: true, appFolder: true });
+    assert.ok(updater.includes('set "PYTHONPATH=%~dp0.\\working"\r\n'));
+    assert.ok(updater.includes('"%~dp0.\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0my-app.cmd" %*\r\n'));
+    assert.ok(!updater.includes('data\\apps'));
+});

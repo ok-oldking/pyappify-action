@@ -465,15 +465,37 @@ async function run() {
                     appName, profileName: profile.name, platform, version, repository,
                     update: getUpdateConfig(config, repository, profile), files: buildManifest(appDataPath),
                 });
-                await buildUpdatePackages(archiver, {
-                    appDir: appDataPath, distDir, meta, baseMetas,
-                    notes: releaseNotes ? releaseNotes.notes : '',
-                    deltaCount, deltaMaxRatio, log: message => core.info(message),
-                });
                 const issue = checkPackageUpdateSupport(appDataPath);
                 if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
                 withPackageUpdater = !issue;
                 inlinedPyappify = findPackageUpdateSupport(appDataPath) === 'working';
+                // MirrorChyan and other download pages hand out the full package as the app: give it
+                // the cmds that run and update the app from the unpacked folder.
+                const fullExtra = {};
+                const mainScript = getProfileValue(config.profiles, profile, 'main_script');
+                if (mainScript) {
+                    const runCmdName = `${appName}.cmd`;
+                    const appPrefix = `data\\apps\\${appName}\\`;
+                    fullExtra[runCmdName] = buildRunCmd({
+                        appName,
+                        profileName: profile.name,
+                        scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript).slice(appPrefix.length),
+                        pythonPath: getProfilePythonPath(config.profiles, profile),
+                        admin: getProfileValue(config.profiles, profile, 'admin') === true,
+                        usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
+                        appFolder: true,
+                    });
+                    if (withPackageUpdater) {
+                        fullExtra[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
+                            appName, profileName: profile.name, runCmdName, inlinedPyappify, appFolder: true,
+                        });
+                    }
+                }
+                await buildUpdatePackages(archiver, {
+                    appDir: appDataPath, distDir, meta, baseMetas,
+                    notes: releaseNotes ? releaseNotes.notes : '',
+                    deltaCount, deltaMaxRatio, log: message => core.info(message), fullExtra,
+                });
                 core.endGroup();
             }
             if (packageZip) {

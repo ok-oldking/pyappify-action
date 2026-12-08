@@ -62380,8 +62380,11 @@ function resolveMainScript(dataDir, appName, mainScript) {
     throw new Error(`Main script '${mainScript}' not found in ${path.join(appBase, 'working')} or ${path.join(appBase, 'python', 'Scripts')}`);
 }
 
-function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersion, admin = false, usePythonw = false }) {
-    const appBase = `%~dp0data\\apps\\${appName}`;
+// appFolder: the cmd sits in the app folder itself (data/apps/<name>), as in the full
+// update package, instead of above data/. scriptRelPath is then relative to the app folder.
+function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersion, admin = false, usePythonw = false,
+    appFolder = false }) {
+    const appBase = appFolder ? '%~dp0.' : `%~dp0data\\apps\\${appName}`;
     const isPy = scriptRelPath.toLowerCase().endsWith('.py');
     const target = `"%~dp0${scriptRelPath}"`;
     const pythonExe = `"${appBase}\\python\\${usePythonw ? 'pythonw.exe' : 'python.exe'}"`;
@@ -62414,7 +62417,8 @@ function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersi
     }
     lines.push(
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
-        `set "PYAPPIFY_APP_JSON_PATH=${appBase}\\app.json"`,
+        // The full update package has no launcher app.json, and pyappify cannot start with a missing one.
+        appFolder ? 'set "PYAPPIFY_APP_JSON_PATH="' : `set "PYAPPIFY_APP_JSON_PATH=${appBase}\\app.json"`,
         'set "PYAPPIFY_UPGRADEABLE=0"',
         'set "PYTHONIOENCODING=utf-8"',
         'set "PYTHONUNBUFFERED=1"',
@@ -62489,8 +62493,8 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
 // The updater cmd of archives with update packages: a console that shows the newest version
 // and its notes, downloads its package and restarts the app through the run cmd.
 // inlinedPyappify: pyappify's source lives in working, not site-packages.
-function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false }) {
-    const appBase = `%~dp0data\\apps\\${appName}`;
+function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false, appFolder = false }) {
+    const appBase = appFolder ? '%~dp0.' : `%~dp0data\\apps\\${appName}`;
     const lines = [
         '@echo off',
         'chcp 65001 >nul',
@@ -63205,7 +63209,9 @@ async function fetchBaseMetasFromHttp(fetchImpl, baseUrl, names, log) {
 
 // Writes pyappify-package.json into appDir and the meta, full zip, incremental zips and
 // index into distDir. baseMetas: { version: meta } of earlier versions. Returns the files written.
-async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log }) {
+// fullExtra: { name: content } added to the full zip only, outside the file list, such as the cmds that
+// run the app from the unpacked full package.
+async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log, fullExtra = {} }) {
     const names = packageNames(meta.app, meta.platform, meta.profile);
     const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
     fs.writeFileSync(path.join(appDir, PACKAGE_FILE), metaJson);
@@ -63216,7 +63222,7 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     written.push(metaPath);
 
     const fullPath = path.join(distDir, names.full(meta.version));
-    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], {}, fullPath);
+    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
     const full = describeFile(fullPath);
     written.push(fullPath);
     log(`Full update package ${full.file}: ${(full.size / 1024 ** 2).toFixed(1)} MB.`);
@@ -74048,15 +74054,37 @@ async function run() {
                     appName, profileName: profile.name, platform, version, repository,
                     update: getUpdateConfig(config, repository, profile), files: buildManifest(appDataPath),
                 });
-                await buildUpdatePackages(archiver, {
-                    appDir: appDataPath, distDir, meta, baseMetas,
-                    notes: releaseNotes ? releaseNotes.notes : '',
-                    deltaCount, deltaMaxRatio, log: message => core.info(message),
-                });
                 const issue = checkPackageUpdateSupport(appDataPath);
                 if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
                 withPackageUpdater = !issue;
                 inlinedPyappify = findPackageUpdateSupport(appDataPath) === 'working';
+                // MirrorChyan and other download pages hand out the full package as the app: give it
+                // the cmds that run and update the app from the unpacked folder.
+                const fullExtra = {};
+                const mainScript = getProfileValue(config.profiles, profile, 'main_script');
+                if (mainScript) {
+                    const runCmdName = `${appName}.cmd`;
+                    const appPrefix = `data\\apps\\${appName}\\`;
+                    fullExtra[runCmdName] = buildRunCmd({
+                        appName,
+                        profileName: profile.name,
+                        scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript).slice(appPrefix.length),
+                        pythonPath: getProfilePythonPath(config.profiles, profile),
+                        admin: getProfileValue(config.profiles, profile, 'admin') === true,
+                        usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
+                        appFolder: true,
+                    });
+                    if (withPackageUpdater) {
+                        fullExtra[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
+                            appName, profileName: profile.name, runCmdName, inlinedPyappify, appFolder: true,
+                        });
+                    }
+                }
+                await buildUpdatePackages(archiver, {
+                    appDir: appDataPath, distDir, meta, baseMetas,
+                    notes: releaseNotes ? releaseNotes.notes : '',
+                    deltaCount, deltaMaxRatio, log: message => core.info(message), fullExtra,
+                });
                 core.endGroup();
             }
             if (packageZip) {

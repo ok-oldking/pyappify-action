@@ -255,7 +255,9 @@ async function fetchBaseMetasFromHttp(fetchImpl, baseUrl, names, log) {
 
 // Writes pyappify-package.json into appDir and the meta, full zip, incremental zips and
 // index into distDir. baseMetas: { version: meta } of earlier versions. Returns the files written.
-async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log }) {
+// fullExtra: { name: content } added to the full zip only, outside the file list, such as the cmds that
+// run the app from the unpacked full package.
+async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log, fullExtra = {} }) {
     const names = packageNames(meta.app, meta.platform, meta.profile);
     const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
     fs.writeFileSync(path.join(appDir, PACKAGE_FILE), metaJson);
@@ -266,7 +268,7 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     written.push(metaPath);
 
     const fullPath = path.join(distDir, names.full(meta.version));
-    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], {}, fullPath);
+    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
     const full = describeFile(fullPath);
     written.push(fullPath);
     log(`Full update package ${full.file}: ${(full.size / 1024 ** 2).toFixed(1)} MB.`);
