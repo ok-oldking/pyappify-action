@@ -18,8 +18,8 @@ const FORMAT = 1;
 // Never part of an update: launcher state, git data, the client's own state.
 const EXCLUDED_TOP_LEVEL = new Set(['repo', 'app.json', '.update', 'update-settings.json', PACKAGE_FILE]);
 const SOURCE_TYPES = ['github', 'http', 'mirrorchyan'];
-// pyappify 1.0.26+ reads the changed files from the full package with range requests,
-// so one incremental package, from the previous release, only serves older clients.
+// Clients read the changed files from the full package with range requests; the one
+// incremental package, from the previous release, saves those requests.
 const DEFAULT_DELTA_COUNT = 1;
 const DEFAULT_DELTA_MAX_RATIO = 0.7;
 // Model weights and archives barely compress: stored as is, they zip many times faster.
@@ -158,7 +158,8 @@ function changedBytes(changes, files) {
 }
 
 // Zips the files `rels` of appDir plus `extra` ({ name: string content }) with paths relative to appDir.
-function createUpdateZip(archiver, appDir, rels, extra, zipPath) {
+// App files go under prefix (data/apps/<name>/), as in the archive; extra names are from the zip's root.
+function createUpdateZip(archiver, appDir, prefix, rels, extra, zipPath) {
     return new Promise((resolve, reject) => {
         const output = fs.createWriteStream(zipPath);
         const archive = archiver('zip', { zlib: { level: 9 } });
@@ -168,7 +169,7 @@ function createUpdateZip(archiver, appDir, rels, extra, zipPath) {
         archive.pipe(output);
         for (const rel of rels) {
             const store = STORED_EXTENSIONS.has(path.extname(rel).toLowerCase());
-            archive.file(path.join(appDir, ...rel.split('/')), { name: rel, store });
+            archive.file(path.join(appDir, ...rel.split('/')), { name: prefix + rel, store });
         }
         for (const [name, content] of Object.entries(extra)) archive.append(content, { name });
         archive.finalize();
@@ -260,6 +261,7 @@ async function fetchBaseMetasFromHttp(fetchImpl, baseUrl, names, log) {
 async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log, fullExtra = {} }) {
     const names = packageNames(meta.app, meta.platform, meta.profile);
     const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
+    const prefix = `data/apps/${meta.app}/`;
     fs.writeFileSync(path.join(appDir, PACKAGE_FILE), metaJson);
     const written = [];
 
@@ -268,7 +270,7 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     written.push(metaPath);
 
     const fullPath = path.join(distDir, names.full(meta.version));
-    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
+    await createUpdateZip(archiver, appDir, prefix, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
     const full = describeFile(fullPath);
     written.push(fullPath);
     log(`Full update package ${full.file}: ${(full.size / 1024 ** 2).toFixed(1)} MB.`);
@@ -285,7 +287,9 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
             continue;
         }
         const deltaPath = path.join(distDir, names.delta(from, meta.version));
-        await createUpdateZip(archiver, appDir, rels, { [CHANGES_FILE]: `${JSON.stringify(changes, null, 2)}\n` }, deltaPath);
+        // changes.json lists paths from the zip's root, like MirrorChyan's.
+        const rooted = Object.fromEntries(Object.entries(changes).map(([key, list]) => [key, list.map(rel => prefix + rel)]));
+        await createUpdateZip(archiver, appDir, prefix, rels, { [CHANGES_FILE]: `${JSON.stringify(rooted, null, 2)}\n` }, deltaPath);
         const delta = { from, ...describeFile(deltaPath) };
         deltas.push(delta);
         written.push(deltaPath);
@@ -301,11 +305,16 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     return written;
 }
 
-// Where the app imports a pyappify that applies update packages (1.0.24+): 'site-packages',
-// 'working' (its source copied into the app, as ok-script's inline_ok_requirements does) or ''.
+// Where the app imports a pyappify that applies update packages laid out as data/apps/<name>
+// (1.0.27+): 'site-packages', 'working' (its source copied into the app, as ok-script's
+// inline_ok_requirements does) or ''.
 function findPackageUpdateSupport(appDir) {
-    if (fs.existsSync(path.join(appDir, 'python', 'Lib', 'site-packages', 'pyappify', 'package_update.py'))) return 'site-packages';
-    if (fs.existsSync(path.join(appDir, 'working', 'pyappify', 'package_update.py'))) return 'working';
+    const supports = dir => {
+        const file = path.join(dir, 'pyappify', 'package_apply.py');
+        return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('def app_prefix(');
+    };
+    if (supports(path.join(appDir, 'python', 'Lib', 'site-packages'))) return 'site-packages';
+    if (supports(path.join(appDir, 'working'))) return 'working';
     return '';
 }
 
@@ -313,7 +322,7 @@ function findPackageUpdateSupport(appDir) {
 function checkPackageUpdateSupport(appDir) {
     return findPackageUpdateSupport(appDir)
         ? ''
-        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.24 or newer)';
+        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.27 or newer)';
 }
 
 function getDeltaCount(input) {

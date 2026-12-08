@@ -127,11 +127,17 @@ test('buildUpdatePackages writes the meta, a full zip, an incremental zip and th
     // The incremental zip is far smaller: python/lib.py did not change.
     assert.ok(index.deltas[0].size < index.full.size);
     assert.deepStrictEqual(readBaseMetasFromDir(dist, packageNames('app', 'win32', 'p'))['v1.1.0'].version, 'v1.1.0');
-    // The run cmd is in the full zip only, outside the file list installs are checked against.
+    // Laid out like the archive: app files under data/apps/<app>/, the run cmd at the root of the
+    // full zip only, outside the file list installs are checked against.
     // Entry names are stored uncompressed in the zip's headers.
-    assert.ok(fs.readFileSync(path.join(dist, 'app-win32-p-full-v1.1.0.zip')).includes('app.cmd'));
+    const fullZip = fs.readFileSync(path.join(dist, 'app-win32-p-full-v1.1.0.zip'));
+    assert.ok(fullZip.includes('data/apps/app/working/main.py'));
+    assert.ok(fullZip.includes('data/apps/app/pyappify-package.json'));
+    assert.ok(fullZip.includes('app.cmd'));
     assert.ok(!('app.cmd' in meta2.files));
-    assert.ok(!fs.readFileSync(path.join(dist, 'app-win32-p-delta-v1.0.0-v1.1.0.zip')).includes('app.cmd'));
+    const deltaZip = fs.readFileSync(path.join(dist, 'app-win32-p-delta-v1.0.0-v1.1.0.zip'));
+    assert.ok(deltaZip.includes('data/apps/app/working/new.py'));
+    assert.ok(!deltaZip.includes('app.cmd'));
 });
 
 test('buildUpdatePackages skips an incremental package that changes most files', async () => {
@@ -173,9 +179,11 @@ test('fetchBaseMetasFromGithub downloads the package lists of earlier releases',
 
 test('findPackageUpdateSupport finds pyappify in site-packages or inlined in working', () => {
     const { findPackageUpdateSupport, checkPackageUpdateSupport } = require('./update-package');
-    assert.strictEqual(findPackageUpdateSupport(makeApp({ 'python/Lib/site-packages/pyappify/package_update.py': '' })), 'site-packages');
-    assert.strictEqual(findPackageUpdateSupport(makeApp({ 'working/pyappify/package_update.py': '' })), 'working');
-    const old = makeApp({ 'python/Lib/site-packages/pyappify/__init__.py': '' });
+    const apply = 'def app_prefix(names):';
+    assert.strictEqual(findPackageUpdateSupport(makeApp({ 'python/Lib/site-packages/pyappify/package_apply.py': apply })), 'site-packages');
+    assert.strictEqual(findPackageUpdateSupport(makeApp({ 'working/pyappify/package_apply.py': apply })), 'working');
+    // 1.0.24-1.0.26 apply only packages rooted at the app folder.
+    const old = makeApp({ 'python/Lib/site-packages/pyappify/package_apply.py': 'def plan_changes():' });
     assert.strictEqual(findPackageUpdateSupport(old), '');
-    assert.match(checkPackageUpdateSupport(old), /1.0.24/);
+    assert.match(checkPackageUpdateSupport(old), /1.0.27/);
 });

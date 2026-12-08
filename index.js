@@ -469,25 +469,25 @@ async function run() {
                 if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
                 withPackageUpdater = !issue;
                 inlinedPyappify = findPackageUpdateSupport(appDataPath) === 'working';
-                // MirrorChyan and other download pages hand out the full package as the app: give it
-                // the cmds that run and update the app from the unpacked folder.
+                // MirrorChyan and other download pages hand out the full package as the app: it is
+                // laid out like the archive, with its cmds and app.json, which updates leave alone.
                 const fullExtra = {};
+                const appJsonPath = path.join(appDataPath, 'app.json');
+                if (fs.existsSync(appJsonPath)) fullExtra[`data/apps/${appName}/app.json`] = fs.readFileSync(appJsonPath);
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
                 if (mainScript) {
                     const runCmdName = `${appName}.cmd`;
-                    const appPrefix = `data\\apps\\${appName}\\`;
                     fullExtra[runCmdName] = buildRunCmd({
                         appName,
                         profileName: profile.name,
-                        scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript).slice(appPrefix.length),
+                        scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript),
                         pythonPath: getProfilePythonPath(config.profiles, profile),
                         admin: getProfileValue(config.profiles, profile, 'admin') === true,
                         usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
-                        appFolder: true,
                     });
                     if (withPackageUpdater) {
                         fullExtra[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
-                            appName, profileName: profile.name, runCmdName, inlinedPyappify, appFolder: true,
+                            appName, profileName: profile.name, runCmdName, inlinedPyappify,
                         });
                     }
                 }

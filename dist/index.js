@@ -62380,11 +62380,8 @@ function resolveMainScript(dataDir, appName, mainScript) {
     throw new Error(`Main script '${mainScript}' not found in ${path.join(appBase, 'working')} or ${path.join(appBase, 'python', 'Scripts')}`);
 }
 
-// appFolder: the cmd sits in the app folder itself (data/apps/<name>), as in the full
-// update package, instead of above data/. scriptRelPath is then relative to the app folder.
-function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersion, admin = false, usePythonw = false,
-    appFolder = false }) {
-    const appBase = appFolder ? '%~dp0.' : `%~dp0data\\apps\\${appName}`;
+function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersion, admin = false, usePythonw = false }) {
+    const appBase = `%~dp0data\\apps\\${appName}`;
     const isPy = scriptRelPath.toLowerCase().endsWith('.py');
     const target = `"%~dp0${scriptRelPath}"`;
     const pythonExe = `"${appBase}\\python\\${usePythonw ? 'pythonw.exe' : 'python.exe'}"`;
@@ -62417,8 +62414,7 @@ function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersi
     }
     lines.push(
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
-        // The full update package has no launcher app.json, and pyappify cannot start with a missing one.
-        appFolder ? 'set "PYAPPIFY_APP_JSON_PATH="' : `set "PYAPPIFY_APP_JSON_PATH=${appBase}\\app.json"`,
+        `set "PYAPPIFY_APP_JSON_PATH=${appBase}\\app.json"`,
         'set "PYAPPIFY_UPGRADEABLE=0"',
         'set "PYTHONIOENCODING=utf-8"',
         'set "PYTHONUNBUFFERED=1"',
@@ -62493,8 +62489,8 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
 // The updater cmd of archives with update packages: a console that shows the newest version
 // and its notes, downloads its package and restarts the app through the run cmd.
 // inlinedPyappify: pyappify's source lives in working, not site-packages.
-function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false, appFolder = false }) {
-    const appBase = appFolder ? '%~dp0.' : `%~dp0data\\apps\\${appName}`;
+function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false }) {
+    const appBase = `%~dp0data\\apps\\${appName}`;
     const lines = [
         '@echo off',
         'chcp 65001 >nul',
@@ -62972,8 +62968,8 @@ const FORMAT = 1;
 // Never part of an update: launcher state, git data, the client's own state.
 const EXCLUDED_TOP_LEVEL = new Set(['repo', 'app.json', '.update', 'update-settings.json', PACKAGE_FILE]);
 const SOURCE_TYPES = ['github', 'http', 'mirrorchyan'];
-// pyappify 1.0.26+ reads the changed files from the full package with range requests,
-// so one incremental package, from the previous release, only serves older clients.
+// Clients read the changed files from the full package with range requests; the one
+// incremental package, from the previous release, saves those requests.
 const DEFAULT_DELTA_COUNT = 1;
 const DEFAULT_DELTA_MAX_RATIO = 0.7;
 // Model weights and archives barely compress: stored as is, they zip many times faster.
@@ -63112,7 +63108,8 @@ function changedBytes(changes, files) {
 }
 
 // Zips the files `rels` of appDir plus `extra` ({ name: string content }) with paths relative to appDir.
-function createUpdateZip(archiver, appDir, rels, extra, zipPath) {
+// App files go under prefix (data/apps/<name>/), as in the archive; extra names are from the zip's root.
+function createUpdateZip(archiver, appDir, prefix, rels, extra, zipPath) {
     return new Promise((resolve, reject) => {
         const output = fs.createWriteStream(zipPath);
         const archive = archiver('zip', { zlib: { level: 9 } });
@@ -63122,7 +63119,7 @@ function createUpdateZip(archiver, appDir, rels, extra, zipPath) {
         archive.pipe(output);
         for (const rel of rels) {
             const store = STORED_EXTENSIONS.has(path.extname(rel).toLowerCase());
-            archive.file(path.join(appDir, ...rel.split('/')), { name: rel, store });
+            archive.file(path.join(appDir, ...rel.split('/')), { name: prefix + rel, store });
         }
         for (const [name, content] of Object.entries(extra)) archive.append(content, { name });
         archive.finalize();
@@ -63214,6 +63211,7 @@ async function fetchBaseMetasFromHttp(fetchImpl, baseUrl, names, log) {
 async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log, fullExtra = {} }) {
     const names = packageNames(meta.app, meta.platform, meta.profile);
     const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
+    const prefix = `data/apps/${meta.app}/`;
     fs.writeFileSync(path.join(appDir, PACKAGE_FILE), metaJson);
     const written = [];
 
@@ -63222,7 +63220,7 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     written.push(metaPath);
 
     const fullPath = path.join(distDir, names.full(meta.version));
-    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
+    await createUpdateZip(archiver, appDir, prefix, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
     const full = describeFile(fullPath);
     written.push(fullPath);
     log(`Full update package ${full.file}: ${(full.size / 1024 ** 2).toFixed(1)} MB.`);
@@ -63239,7 +63237,9 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
             continue;
         }
         const deltaPath = path.join(distDir, names.delta(from, meta.version));
-        await createUpdateZip(archiver, appDir, rels, { [CHANGES_FILE]: `${JSON.stringify(changes, null, 2)}\n` }, deltaPath);
+        // changes.json lists paths from the zip's root, like MirrorChyan's.
+        const rooted = Object.fromEntries(Object.entries(changes).map(([key, list]) => [key, list.map(rel => prefix + rel)]));
+        await createUpdateZip(archiver, appDir, prefix, rels, { [CHANGES_FILE]: `${JSON.stringify(rooted, null, 2)}\n` }, deltaPath);
         const delta = { from, ...describeFile(deltaPath) };
         deltas.push(delta);
         written.push(deltaPath);
@@ -63255,11 +63255,16 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     return written;
 }
 
-// Where the app imports a pyappify that applies update packages (1.0.24+): 'site-packages',
-// 'working' (its source copied into the app, as ok-script's inline_ok_requirements does) or ''.
+// Where the app imports a pyappify that applies update packages laid out as data/apps/<name>
+// (1.0.27+): 'site-packages', 'working' (its source copied into the app, as ok-script's
+// inline_ok_requirements does) or ''.
 function findPackageUpdateSupport(appDir) {
-    if (fs.existsSync(path.join(appDir, 'python', 'Lib', 'site-packages', 'pyappify', 'package_update.py'))) return 'site-packages';
-    if (fs.existsSync(path.join(appDir, 'working', 'pyappify', 'package_update.py'))) return 'working';
+    const supports = dir => {
+        const file = path.join(dir, 'pyappify', 'package_apply.py');
+        return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('def app_prefix(');
+    };
+    if (supports(path.join(appDir, 'python', 'Lib', 'site-packages'))) return 'site-packages';
+    if (supports(path.join(appDir, 'working'))) return 'working';
     return '';
 }
 
@@ -63267,7 +63272,7 @@ function findPackageUpdateSupport(appDir) {
 function checkPackageUpdateSupport(appDir) {
     return findPackageUpdateSupport(appDir)
         ? ''
-        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.24 or newer)';
+        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.27 or newer)';
 }
 
 function getDeltaCount(input) {
@@ -74058,25 +74063,25 @@ async function run() {
                 if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
                 withPackageUpdater = !issue;
                 inlinedPyappify = findPackageUpdateSupport(appDataPath) === 'working';
-                // MirrorChyan and other download pages hand out the full package as the app: give it
-                // the cmds that run and update the app from the unpacked folder.
+                // MirrorChyan and other download pages hand out the full package as the app: it is
+                // laid out like the archive, with its cmds and app.json, which updates leave alone.
                 const fullExtra = {};
+                const appJsonPath = path.join(appDataPath, 'app.json');
+                if (fs.existsSync(appJsonPath)) fullExtra[`data/apps/${appName}/app.json`] = fs.readFileSync(appJsonPath);
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
                 if (mainScript) {
                     const runCmdName = `${appName}.cmd`;
-                    const appPrefix = `data\\apps\\${appName}\\`;
                     fullExtra[runCmdName] = buildRunCmd({
                         appName,
                         profileName: profile.name,
-                        scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript).slice(appPrefix.length),
+                        scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript),
                         pythonPath: getProfilePythonPath(config.profiles, profile),
                         admin: getProfileValue(config.profiles, profile, 'admin') === true,
                         usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
-                        appFolder: true,
                     });
                     if (withPackageUpdater) {
                         fullExtra[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
-                            appName, profileName: profile.name, runCmdName, inlinedPyappify, appFolder: true,
+                            appName, profileName: profile.name, runCmdName, inlinedPyappify,
                         });
                     }
                 }

@@ -124,11 +124,8 @@ function resolveMainScript(dataDir, appName, mainScript) {
     throw new Error(`Main script '${mainScript}' not found in ${path.join(appBase, 'working')} or ${path.join(appBase, 'python', 'Scripts')}`);
 }
 
-// appFolder: the cmd sits in the app folder itself (data/apps/<name>), as in the full
-// update package, instead of above data/. scriptRelPath is then relative to the app folder.
-function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersion, admin = false, usePythonw = false,
-    appFolder = false }) {
-    const appBase = appFolder ? '%~dp0.' : `%~dp0data\\apps\\${appName}`;
+function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersion, admin = false, usePythonw = false }) {
+    const appBase = `%~dp0data\\apps\\${appName}`;
     const isPy = scriptRelPath.toLowerCase().endsWith('.py');
     const target = `"%~dp0${scriptRelPath}"`;
     const pythonExe = `"${appBase}\\python\\${usePythonw ? 'pythonw.exe' : 'python.exe'}"`;
@@ -161,8 +158,7 @@ function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersi
     }
     lines.push(
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
-        // The full update package has no launcher app.json, and pyappify cannot start with a missing one.
-        appFolder ? 'set "PYAPPIFY_APP_JSON_PATH="' : `set "PYAPPIFY_APP_JSON_PATH=${appBase}\\app.json"`,
+        `set "PYAPPIFY_APP_JSON_PATH=${appBase}\\app.json"`,
         'set "PYAPPIFY_UPGRADEABLE=0"',
         'set "PYTHONIOENCODING=utf-8"',
         'set "PYTHONUNBUFFERED=1"',
@@ -237,8 +233,8 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
 // The updater cmd of archives with update packages: a console that shows the newest version
 // and its notes, downloads its package and restarts the app through the run cmd.
 // inlinedPyappify: pyappify's source lives in working, not site-packages.
-function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false, appFolder = false }) {
-    const appBase = appFolder ? '%~dp0.' : `%~dp0data\\apps\\${appName}`;
+function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false }) {
+    const appBase = `%~dp0data\\apps\\${appName}`;
     const lines = [
         '@echo off',
         'chcp 65001 >nul',

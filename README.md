@@ -149,7 +149,7 @@ All inputs are optional.
 | `use_git_url` | `true` | `false` packages the app's local files instead of cloning `git_url`. See [packaging without a git repo](#packaging-without-a-git-repo). |
 | `app_version` | pushed tag | Exact app tag to package, prereleases included. On tag builds it defaults to that tag. Set it for manual or branch builds; otherwise they package the latest stable tag. |
 | `package_update` | `false` | Build [update packages](#update-packages-without-git-and-pip): a full zip and incremental zips per profile, for updates without git and pip. |
-| `update_delta_count` | `1` | How many earlier versions get an incremental package to this one. pyappify 1.0.26+ reads the changed files from the full package instead, so this only serves installs on 1.0.24-1.0.25. `0` builds only the full package. |
+| `update_delta_count` | `1` | How many earlier versions get an incremental package to this one. Without one, pyappify reads the changed files from the full package with range requests, so more are rarely worth it. `0` builds only the full package. |
 | `update_delta_max_ratio` | `0.7` | Skip an incremental package whose changed files exceed this share of the full size. |
 | `update_base_dir` | | Folder of earlier `<name>-<platform>-<profile>-package-<version>.json` files to diff against (local builds also read `PYAPPIFY_UPDATE_BASE_DIR`). Default: the repository's GitHub releases. |
 | `update_base_url` | | An `http` update folder to diff against instead of GitHub releases. |
@@ -206,7 +206,7 @@ When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged 
 With `package_update: true`, each profile also gets update packages. Installed archives then update by replacing files: no git, no pip, no package index on the user's machine. This also works for apps [packaged without a git repo](#packaging-without-a-git-repo). Add the client to the app's requirements:
 
 ```
-pyappify>=1.0.26
+pyappify>=1.0.27
 ```
 
 A copy of pyappify's source in the app folder (`working/pyappify`, as ok-script's `inline_ok_requirements` makes) works too.
@@ -216,8 +216,8 @@ For each profile, `pyappify_dist/` gets:
 | File | What it is |
 |---|---|
 | `my-app-win32-release-update.json` | The index: version, release notes, the full package and the incremental ones, with sizes and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
-| `my-app-win32-release-full-v1.2.0.zip` | The full package: the app folder (`python` and `working`), `pyappify-package.json`, and `my-app.cmd` and `my-app-updater.cmd` to run and update the app from the unpacked folder. MirrorChyan hands this zip out as the app's download. |
-| `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count` (default 1). Only installs on pyappify 1.0.24-1.0.25 need them. |
+| `my-app-win32-release-full-v1.2.0.zip` | The full package, laid out like the portable archive: `my-app.cmd` and `my-app-updater.cmd` at the root, and the app folder `data/apps/my-app` (`python`, `working`, `app.json` and `pyappify-package.json`). Unpacked, it runs like the archive; MirrorChyan hands it out as the app's download. Updates write only the files in `pyappify-package.json`, never the cmds or `app.json`. |
+| `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count` (default 1). Same layout as the full package. |
 | `my-app-win32-release-package-v1.2.0.json` | The version's file list (size and sha256 of every file). Later builds download it to build their incremental packages, so keep it in the release. |
 
 Upload all of them to the release (the sample workflow's `files: pyappify_dist/*` does). The first release has no earlier file list, so it gets only the full package.
