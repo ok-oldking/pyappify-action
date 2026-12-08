@@ -11,6 +11,7 @@ const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisT
 const { getSetupVersion, setupProfile, withPersistentCache } = require('./setup-profile');
 const { getKeepReleases, trimRepo } = require('./trim-repo');
 const { getExtraFiles, placeExtraFiles } = require('./extra-files');
+const { normalizeLaunchers } = require('./launchers');
 const { buildLocalSetupConfig, createSourceSnapshot, hasGitSource, stripGitSource, usesLocalSource } = require('./local-source');
 const { RECENT_COMMITS, SHORT_HASH_LENGTH, buildReleaseNotes, recentCommitNotes } = require('./release-notes');
 const { changelogVersion, isVersionTag, sortVersionTags } = require('./versions');
@@ -420,6 +421,10 @@ async function run() {
                 const stripped = stripPython(bundledPythonPath);
                 core.info(`Stripped ${stripped.dirs} test and unused stdlib folders from ${bundledPythonPath}: ` +
                     `${(stripped.bytes / 1024 ** 2).toFixed(1)} MB.`);
+            }
+            if (fs.existsSync(bundledPythonPath)) {
+                const launchers = normalizeLaunchers(bundledPythonPath);
+                if (launchers) core.info(`Gave ${launchers} script launchers fixed zip times, so unchanged ones match earlier builds.`);
             }
             const bundledRepoPath = path.join(generatedDataPath, 'apps', appName, 'repo');
             if (localSource) await detachLocalSource(generatedDataPath, appName, bundledRepoPath);
