@@ -114,6 +114,7 @@ Top level:
 | `website` | | URL opened by clicking the app title, and shown after a failed upgrade. |
 | `keep_releases` | | Keep only the N newest release tags (plus newer prereleases) in the app's git repo. This makes packages and clones smaller. Omit to keep all. |
 | `uac` | | `true` makes the launcher exe itself always request administrator rights. |
+| `update` | | Where [update packages](#update-packages-without-git-and-pip) are downloaded from: `sources`, a list of `{type: github, repo}`, `{type: http, url}` and `{type: mirrorchyan, rid}`, tried in order. Only read with `package_update: true`; defaults to the workflow's GitHub repository. |
 
 Profile keys:
 
@@ -129,6 +130,7 @@ Profile keys:
 | `admin` | `true` runs the app elevated (UAC prompt). |
 | `use_pythonw` | `true` runs with `pythonw.exe`, so no console window opens. |
 | `show_add_defender` | `true` makes the launcher offer to add a Windows Defender exclusion. |
+| `update` | This profile's own [update package](#update-packages-without-git-and-pip) sources, replacing the top-level `update` (not inherited by other profiles). Use it when a source, such as a MirrorChyan resource, holds only one profile's packages. |
 | `extra_files` | Paths in the app directory, such as `["checkpoints"]`, put into offline installers and archives as is, outside git. See [extra files](#extra-files). |
 
 ## Action inputs
@@ -146,6 +148,12 @@ All inputs are optional.
 | `add_version_name` | `false` | Append the app version to installer and archive names: the tag version without its name prefix and `v` (`release-v1.2.0` gives `1.2.0`). Without a workflow tag it is the newest version tag reachable from the checkout, else the checkout's short commit hash, with a warning. |
 | `use_git_url` | `true` | `false` packages the app's local files instead of cloning `git_url`. See [packaging without a git repo](#packaging-without-a-git-repo). |
 | `app_version` | pushed tag | Exact app tag to package, prereleases included. On tag builds it defaults to that tag. Set it for manual or branch builds; otherwise they package the latest stable tag. |
+| `package_update` | `false` | Build [update packages](#update-packages-without-git-and-pip): a full zip and incremental zips per profile, for updates without git and pip. |
+| `update_delta_count` | `3` | How many earlier versions get an incremental package to this one. `0` builds only the full package. |
+| `update_delta_max_ratio` | `0.7` | Skip an incremental package whose changed files exceed this share of the full size. |
+| `update_base_dir` | | Folder of earlier `<name>-<platform>-<profile>-package-<version>.json` files to diff against (local builds also read `PYAPPIFY_UPDATE_BASE_DIR`). Default: the repository's GitHub releases. |
+| `update_base_url` | | An `http` update folder to diff against instead of GitHub releases. |
+| `github_token` | `github.token` | Reads earlier releases' package lists. |
 | `build_exe_only` | `false` | Only build the launcher exe and output its path, so you can code-sign it. Then run the action again in the same job to package with the signed exe. |
 
 At least one of `build_setup` and `package_zip` must be `true`.
@@ -160,8 +168,8 @@ Compared with a `git_url` build:
 
 - Offline installers are built as usual. They contain only the one-commit repo.
 - The online installer is skipped, since there is no repo for it to download from.
-- Archives contain no repo and no updater cmd.
-- Installed apps get no updates. Ship a new installer or archive instead.
+- Archives contain no repo and no git updater cmd.
+- Installed apps get no git updates. Use [update packages](#update-packages-without-git-and-pip) for archives, or ship a new installer or archive.
 - `keep_releases` is ignored.
 
 ### Extra files
@@ -192,6 +200,46 @@ pyappify[standalone]>=1.0.20
 Each archive then also gets `my-app-updater.cmd`. It opens a window where users pick a version (releases, or pre-releases with "All") and read its notes. They can also choose the pip mirror. The window then checks the version out into the bundled repo, installs its dependencies, and restarts the app through `my-app.cmd`. The extra requires Python 3.10+ (for Dulwich). Without it the action builds the archive without the updater cmd and logs a warning. Set `package_zip_updater: false` to leave it out. Archives without the updater cmd also leave out the app's git repo (`data/apps/<name>/repo`), which only the updater reads. The app runs from its checked-out files in `working`.
 
 When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged version. `pyappify.app_version` is read from the repo instead, so it stays correct after an update.
+
+### Update packages (without git and pip)
+
+With `package_update: true`, each profile also gets update packages. Installed archives then update by replacing files: no git, no pip, no package index on the user's machine. This also works for apps [packaged without a git repo](#packaging-without-a-git-repo). Add the client to the app's requirements:
+
+```
+pyappify>=1.0.24
+```
+
+For each profile, `pyappify_dist/` gets:
+
+| File | What it is |
+|---|---|
+| `my-app-win32-release-update.json` | The index: version, release notes, the full package and the incremental ones, with sizes and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
+| `my-app-win32-release-full-v1.2.0.zip` | The full package: the app folder (`python` and `working`) and `pyappify-package.json`. |
+| `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count`. |
+| `my-app-win32-release-package-v1.2.0.json` | The version's file list (size and sha256 of every file). Later builds download it to build their incremental packages, so keep it in the release. |
+
+Upload all of them to the release (the sample workflow's `files: pyappify_dist/*` does). The first release has no earlier file list, so it gets only the full package.
+
+The app reads `pyappify-package.json` for its version and update sources. `pyappify.get_version_list()` and `pyappify.update_to_version()` use the packages, and so does the archive's `my-app-updater.cmd` (a console that shows the newest version and its notes, then updates). An update downloads the incremental package for the installed version. It uses the full package if there is none, or if the installed files no longer match. Once the app exits, the update moves the replaced files into a backup, writes the new ones and checks their sha256. On any error it restores the backup, retries once with the full package, then restarts the app. Files that belong to neither version, such as settings, logs and user data, are never touched.
+
+Sources, in `pyappify.yml`:
+
+```yaml
+update:
+  sources:                  # tried in order; the default is the workflow's GitHub repository
+    - type: github
+      repo: my-org/my-app
+    - type: http            # any folder holding the files above
+      url: https://dl.example.com/my-app/
+    - type: mirrorchyan     # MirrorChyan resource id
+      rid: my-app
+```
+
+- **github**: versions and notes come from the repository's releases (the release body is the update note). The packages download from the release assets.
+- **http**: the folder must hold the latest index and the packages it names. Its `notes` are the update notes.
+- **mirrorchyan**: versions and notes come from MirrorChyan. Upload each version's full zip to the resource with [MirrorChyan/uploading-action](https://github.com/MirrorChyan/uploading-action) (`filetype: latest-release`, `filename: my-app-win32-release-full-*.zip`). MirrorChyan builds its own incremental packages in the same `changes.json` format. Downloading from MirrorChyan needs the user's CDK, set in the app with `pyappify.set_mirrorchyan_cdk(cdk)` or with `my-app-updater.cmd --cdk <cdk>`. Without a CDK, MirrorChyan still provides the version and notes, and the package comes from the next source.
+
+`pyappify.set_update_source("mirrorchyan")` makes a source the first one tried, and `pyappify.get_update_sources()` lists them.
 
 ### Outputs
 

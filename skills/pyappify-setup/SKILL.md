@@ -90,7 +90,13 @@ the user can just confirm. Only ask the questions that apply:
    `pyappify[standalone]>=1.0.20` in the app's requirements and Python 3.10+.
    If the user wants it, add that line to the requirements file `requirements`
    points at. Otherwise the action skips it with a warning. Packaging local
-   files never adds the updater cmd, so skip this part then.
+   files never adds the git updater cmd.
+   **Update packages?** (`package_update`, default no): archives update by
+   downloading incremental or full zips instead of git + pip, also for local
+   files. Then add `pyappify>=1.0.24` to the requirements, and ask where
+   updates download from: GitHub releases (default), an HTTP folder (`url`),
+   and/or MirrorChyan (`rid`; users enter a CDK in the app). Write them under
+   `update.sources` in `pyappify.yml`.
 9. **Version in file names?** (`add_version_name`, e.g. `MyApp-win32-release-setup-1.2.0.exe`). Default: no.
 10. **Limit kept releases?** (`keep_releases`, e.g. 30, shrinks the bundled git
     repo and future clones). Default: keep all. Only for a git repo source.
@@ -164,6 +170,8 @@ The same inputs drive the GitHub workflow (`with:` entries) and the local build
 | `build_setup` | `true` | Build the online setup exe and one offline setup exe per profile. Without a git repo there is no online setup. |
 | `package_zip` | `false` | Also build a portable archive per profile: app-name folder with the prepared `data` (Python + venv + app) and `<name>.cmd` launcher. Honors `admin` and `use_pythonw`. |
 | `package_zip_updater` | `true` | Add `<name>-updater.cmd` to each archive: opens the pyappify Tk update window (version list with notes, pip mirror, update, restart via `<name>.cmd`). Needs `pyappify[standalone]>=1.0.20` (Python 3.10+) in the app's requirements; skipped with a warning otherwise. Never added when packaging local files. Archives without it also leave out the app's git repo. |
+| `package_update` | `false` | Build update packages (index, full zip, incremental zips, file list) per profile, so archives update without git and pip, also when packaging local files. Needs `pyappify>=1.0.24` in the app's requirements. Sources go under `update.sources` in `pyappify.yml` (`github` default, `http` with `url`, `mirrorchyan` with `rid`). Upload every `pyappify_dist` file to the release: later builds diff against the `*-package-<version>.json` file list. |
+| `update_delta_count` | `3` | Earlier versions that get an incremental package. |
 | `strip_python` | `true` | Remove `test`/`tests` folders holding `test_*.py` files (stdlib and site-packages), `idlelib` and `turtledemo` from the bundled Python. Set `false` only if the app imports a package's tests. |
 | `package_zip_format` | `7z` | `7z` (much smaller; opens natively on Windows 11 23H2+, otherwise needs 7-Zip; a local build needs 7-Zip installed) or `zip`. |
 | `add_version_name` | `false` | Append the tag version (name prefix and leading `v` removed) to installer/archive names; the short commit hash when there is no version tag. |

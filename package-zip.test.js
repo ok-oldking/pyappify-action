@@ -103,7 +103,8 @@ test('7z package keeps app name as root and excludes the exe', { skip: !sevenZip
     fs.writeFileSync(path.join(dist, 'app', 'data', 'apps', 'app', 'working', 'main.py'), 'print(1)');
     fs.writeFileSync(path.join(dist, 'app', 'app.exe'), 'exe');
     const out = path.join(dist, 'app-win32-release.7z');
-    const exec = async (cmd, args, opts) => execFileSync(cmd, args, { cwd: opts.cwd });
+    // The real @actions/exec, which splits an unquoted tool path at spaces.
+    const exec = (cmd, args, opts) => require('@actions/exec').exec(cmd, args, { ...opts, silent: true });
     const cmdFiles = [
         { name: 'app.cmd', content: '@echo off\r\n' },
         { name: 'app-updater.cmd', content: '@echo off\r\n' },
@@ -201,4 +202,13 @@ test('updater needs pyappify with the updater window, dulwich and the repo', () 
     fs.mkdirSync(path.join(base, 'repo'));
     assert.strictEqual(checkUpdaterSupport(root, 'app'), '');
     fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('buildPackageUpdaterCmd runs the package updater and restarts through the run cmd', () => {
+    const { buildPackageUpdaterCmd } = require('./package-zip');
+    const cmd = buildPackageUpdaterCmd({ appName: 'my-app', profileName: 'release', runCmdName: 'my-app.cmd' });
+    assert.ok(cmd.includes('cd /d "%~dp0data\\apps\\my-app"\r\n'));
+    assert.ok(cmd.includes('"%~dp0data\\apps\\my-app\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0my-app.cmd" %*\r\n'));
+    assert.ok(cmd.includes('set "PYAPPIFY_APP_PROFILE=release"'));
+    assert.ok(cmd.endsWith('exit /b %ERRORLEVEL%\r\n'));
 });

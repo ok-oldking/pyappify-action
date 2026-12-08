@@ -15,6 +15,21 @@ const { buildLocalSetupConfig, createSourceSnapshot, hasGitSource, stripGitSourc
 const { RECENT_COMMITS, SHORT_HASH_LENGTH, buildReleaseNotes, recentCommitNotes } = require('./release-notes');
 const { changelogVersion, isVersionTag, sortVersionTags } = require('./versions');
 const {
+    buildManifest,
+    buildUpdatePackages,
+    checkPackageUpdateSupport,
+    createPackageMeta,
+    fetchBaseMetasFromGithub,
+    fetchBaseMetasFromHttp,
+    getDeltaCount,
+    getDeltaMaxRatio,
+    getUpdateConfig,
+    githubRepository,
+    packageNames,
+    readBaseMetasFromDir,
+} = require('./update-package');
+const {
+    buildPackageUpdaterCmd,
     buildRunCmd,
     buildUpdaterCmd,
     checkUpdaterSupport,
@@ -173,6 +188,35 @@ async function detachLocalSource(dataDir, appName, repoPath) {
     fs.writeFileSync(appJsonPath, JSON.stringify(appJson, null, 2));
 }
 
+// owner/name of the app's GitHub repository: the workflow's, else a profile's git_url,
+// else the checkout's origin.
+async function getRepository(config) {
+    if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
+    for (const profile of config.profiles || []) {
+        const repository = githubRepository(profile.git_url);
+        if (repository) return repository;
+    }
+    return githubRepository((await gitOutput(['remote', 'get-url', 'origin'])).trim());
+}
+
+// { version: package meta } of the earlier versions incremental packages start from.
+async function getBaseMetas({ names, version, repository, deltaCount, baseUrl, baseDir }) {
+    const log = message => core.info(message);
+    if (!deltaCount) return {};
+    if (baseDir) return readBaseMetasFromDir(baseDir, names);
+    if (baseUrl) return fetchBaseMetasFromHttp(fetch, baseUrl, names, log);
+    if (!repository) return {};
+    try {
+        // Local runs get action.yml's unexpanded default, which is no token.
+        const tokenInput = core.getInput('github_token');
+        const token = process.env.GITHUB_TOKEN || (tokenInput.startsWith('${{') ? '' : tokenInput);
+        return await fetchBaseMetasFromGithub(fetch, repository, token, names, version, deltaCount, log);
+    } catch (error) {
+        core.warning(`Could not read earlier releases of ${repository}: ${error.message}. Building only the full update package.`);
+        return {};
+    }
+}
+
 async function run() {
     try {
         const buildExeOnly = core.getBooleanInput('build_exe_only');
@@ -183,6 +227,11 @@ async function run() {
         const packageZipUpdater = core.getBooleanInput('package_zip_updater');
         const useGitUrl = core.getBooleanInput('use_git_url');
         const stripPythonInput = core.getBooleanInput('strip_python');
+        const packageUpdate = core.getBooleanInput('package_update');
+        const deltaCount = getDeltaCount(core.getInput('update_delta_count'));
+        const deltaMaxRatio = getDeltaMaxRatio(core.getInput('update_delta_max_ratio'));
+        const updateBaseUrl = core.getInput('update_base_url');
+        const updateBaseDir = core.getInput('update_base_dir') || process.env.PYAPPIFY_UPDATE_BASE_DIR || '';
         if (!buildExeOnly && !buildSetup && !packageZip) {
             throw new Error('At least one of build_setup or package_zip must be true.');
         }
@@ -204,6 +253,9 @@ async function run() {
         if (!appName || !config.profiles) throw new Error(`'name' or 'profiles' not found in ${configFile}.`);
         const localSource = usesLocalSource(config, useGitUrl);
         const keepReleases = localSource ? null : getKeepReleases(config);
+        const repository = packageUpdate ? await getRepository(config) : '';
+        // Checked up front, so a bad update block fails before the long build.
+        if (packageUpdate) for (const profile of config.profiles) getUpdateConfig(config, repository, profile);
 
         const appDistDir = path.join(distDir, appName);
         fs.mkdirSync(appDistDir, { recursive: true });
@@ -392,6 +444,30 @@ async function run() {
             if (keepReleases && fs.existsSync(bundledRepoPath)) {
                 await trimRepo(exec.exec, bundledRepoPath, keepReleases, message => core.info(message));
             }
+            const appDataPath = path.join(generatedDataPath, 'apps', appName);
+            let withPackageUpdater = false;
+            if (packageUpdate && fs.existsSync(appDataPath)) {
+                core.startGroup(`Building update packages for profile ${profile.name}`);
+                const version = preparedVersion || setupVersion || await getAppVersion();
+                if (!version) throw new Error('package_update needs an app version: push a version tag or set app_version.');
+                const names = packageNames(appName, platform, profile.name);
+                const baseMetas = await getBaseMetas({
+                    names, version, repository, deltaCount, baseUrl: updateBaseUrl, baseDir: updateBaseDir,
+                });
+                const meta = createPackageMeta({
+                    appName, profileName: profile.name, platform, version, repository,
+                    update: getUpdateConfig(config, repository, profile), files: buildManifest(appDataPath),
+                });
+                await buildUpdatePackages(archiver, {
+                    appDir: appDataPath, distDir, meta, baseMetas,
+                    notes: releaseNotes ? releaseNotes.notes : '',
+                    deltaCount, deltaMaxRatio, log: message => core.info(message),
+                });
+                const issue = checkPackageUpdateSupport(appDataPath);
+                if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
+                withPackageUpdater = !issue;
+                core.endGroup();
+            }
             if (packageZip) {
                 if (!fs.existsSync(generatedDataPath)) {
                     throw new Error(`package_zip is enabled but no data was generated at ${generatedDataPath}`);
@@ -399,8 +475,9 @@ async function run() {
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
                 if (!mainScript) throw new Error(`main_script not set for profile ${profile.name}`);
                 const runCmdName = `${appName}.cmd`;
-                const updaterIssue = packageZipUpdater && !localSource ? checkUpdaterSupport(generatedDataPath, appName) : '';
-                const withUpdater = packageZipUpdater && !localSource && !updaterIssue;
+                const gitUpdater = packageZipUpdater && !localSource && !packageUpdate;
+                const updaterIssue = gitUpdater ? checkUpdaterSupport(generatedDataPath, appName) : '';
+                const withUpdater = gitUpdater && !updaterIssue;
                 if (updaterIssue) core.warning(`Skipping ${getUpdaterCmdName(appName)}: ${updaterIssue}.`);
                 const cmdFiles = [{
                     name: runCmdName,
@@ -409,12 +486,19 @@ async function run() {
                         profileName: profile.name,
                         scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript),
                         pythonPath: getProfilePythonPath(config.profiles, profile),
-                        // With the updater the version changes after packaging, so pyappify reads it from the repo.
-                        appVersion: withUpdater ? '' : readPreparedAppVersion(generatedDataPath, appName),
+                        // With an updater the version changes after packaging, so pyappify reads it
+                        // from the repo or pyappify-package.json.
+                        appVersion: withUpdater || packageUpdate ? '' : readPreparedAppVersion(generatedDataPath, appName),
                         admin: getProfileValue(config.profiles, profile, 'admin') === true,
                         usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
                     }),
                 }];
+                if (withPackageUpdater && packageZipUpdater) {
+                    cmdFiles.push({
+                        name: getUpdaterCmdName(appName),
+                        content: buildPackageUpdaterCmd({ appName, profileName: profile.name, runCmdName }),
+                    });
+                }
                 if (withUpdater) {
                     cmdFiles.push({
                         name: getUpdaterCmdName(appName),

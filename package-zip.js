@@ -230,6 +230,31 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
     return lines.join('\r\n') + '\r\n';
 }
 
+// The updater cmd of archives with update packages: a console that shows the newest version
+// and its notes, downloads its package and restarts the app through the run cmd.
+function buildPackageUpdaterCmd({ appName, profileName, runCmdName }) {
+    const appBase = `%~dp0data\\apps\\${appName}`;
+    const lines = [
+        '@echo off',
+        'chcp 65001 >nul',
+        'setlocal',
+        ...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`),
+        'set "PYAPPIFY_APP_VERSION="',
+        'set "PYAPPIFY_APP_STARTING_VERSION="',
+        'set "PYAPPIFY_VERSION="',
+        'set "PYAPPIFY_EXECUTABLE="',
+        `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
+        'set "PYTHONIOENCODING=utf-8"',
+        'set "PYTHONNOUSERSITE=1"',
+        // Never start inside working: the update replaces its files.
+        `cd /d "${appBase}"`,
+        `"${appBase}\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0${runCmdName}" %*`,
+        'if errorlevel 1 pause',
+        'exit /b %ERRORLEVEL%',
+    ];
+    return lines.join('\r\n') + '\r\n';
+}
+
 function readPreparedAppVersion(dataDir, appName) {
     const appJsonPath = path.join(dataDir, 'apps', appName, 'app.json');
     if (!fs.existsSync(appJsonPath)) return '';
@@ -274,7 +299,9 @@ async function create7zPackage(exec, sevenZip, parentDir, appName, cmdFiles, arc
         return cmdPath;
     });
     try {
-        await exec(sevenZip, [
+        // exec parses its first argument as a command line: quote a path with spaces
+        // (C:\Program Files\7-Zip\7z.exe) so it stays one executable.
+        await exec(`"${sevenZip}"`, [
             'a', '-t7z', '-mx=7', '-ms=on', '-mmt=on', '-bsp0', '-bso0',
             path.resolve(archivePath),
             path.join(appName, 'data'),
@@ -288,6 +315,7 @@ async function create7zPackage(exec, sevenZip, parentDir, appName, cmdFiles, arc
 module.exports = {
     PACKAGE_FORMATS,
     buildRunCmd,
+    buildPackageUpdaterCmd,
     buildUpdaterCmd,
     checkUpdaterSupport,
     create7zPackage,

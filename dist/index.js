@@ -62376,6 +62376,31 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
     return lines.join('\r\n') + '\r\n';
 }
 
+// The updater cmd of archives with update packages: a console that shows the newest version
+// and its notes, downloads its package and restarts the app through the run cmd.
+function buildPackageUpdaterCmd({ appName, profileName, runCmdName }) {
+    const appBase = `%~dp0data\\apps\\${appName}`;
+    const lines = [
+        '@echo off',
+        'chcp 65001 >nul',
+        'setlocal',
+        ...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`),
+        'set "PYAPPIFY_APP_VERSION="',
+        'set "PYAPPIFY_APP_STARTING_VERSION="',
+        'set "PYAPPIFY_VERSION="',
+        'set "PYAPPIFY_EXECUTABLE="',
+        `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
+        'set "PYTHONIOENCODING=utf-8"',
+        'set "PYTHONNOUSERSITE=1"',
+        // Never start inside working: the update replaces its files.
+        `cd /d "${appBase}"`,
+        `"${appBase}\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0${runCmdName}" %*`,
+        'if errorlevel 1 pause',
+        'exit /b %ERRORLEVEL%',
+    ];
+    return lines.join('\r\n') + '\r\n';
+}
+
 function readPreparedAppVersion(dataDir, appName) {
     const appJsonPath = path.join(dataDir, 'apps', appName, 'app.json');
     if (!fs.existsSync(appJsonPath)) return '';
@@ -62420,7 +62445,9 @@ async function create7zPackage(exec, sevenZip, parentDir, appName, cmdFiles, arc
         return cmdPath;
     });
     try {
-        await exec(sevenZip, [
+        // exec parses its first argument as a command line: quote a path with spaces
+        // (C:\Program Files\7-Zip\7z.exe) so it stays one executable.
+        await exec(`"${sevenZip}"`, [
             'a', '-t7z', '-mx=7', '-ms=on', '-mmt=on', '-bsp0', '-bso0',
             path.resolve(archivePath),
             path.join(appName, 'data'),
@@ -62434,6 +62461,7 @@ async function create7zPackage(exec, sevenZip, parentDir, appName, cmdFiles, arc
 module.exports = {
     PACKAGE_FORMATS,
     buildRunCmd,
+    buildPackageUpdaterCmd,
     buildUpdaterCmd,
     checkUpdaterSupport,
     create7zPackage,
@@ -62801,6 +62829,354 @@ async function trimRepo(exec, repoDir, keep, log = () => {}) {
 }
 
 module.exports = { findShallowRoots, getKeepReleases, selectKeptTags, trimRepo };
+
+
+/***/ }),
+
+/***/ 5810:
+/***/ ((module, __unused_webpack_exports, __nccwpck_require__) => {
+
+// Update packages: the app folder (data/apps/<name>) as a full zip, incremental zips from
+// earlier versions and an index naming them, for updates without git and pip. The client
+// is pyappify-python's package_update / package_apply.
+//
+// Each version has pyappify-package.json at the app folder's root: version, update
+// sources and the size and sha256 of every file. An incremental zip holds the added and
+// modified files, the new pyappify-package.json and a changes.json in MirrorChyan's
+// incremental format (added, modified, deleted, added_dir, deleted_dir), so packages
+// MirrorChyan derives from the full zips apply the same way.
+const crypto = __nccwpck_require__(6982);
+const fs = __nccwpck_require__(9896);
+const path = __nccwpck_require__(6928);
+const { compareKeys, isReleaseKey, versionKey } = __nccwpck_require__(3547);
+
+const PACKAGE_FILE = 'pyappify-package.json';
+const CHANGES_FILE = 'changes.json';
+const FORMAT = 1;
+// Never part of an update: launcher state, git data, the client's own state.
+const EXCLUDED_TOP_LEVEL = new Set(['repo', 'app.json', '.update', 'update-settings.json', PACKAGE_FILE]);
+const SOURCE_TYPES = ['github', 'http', 'mirrorchyan'];
+const DEFAULT_DELTA_COUNT = 3;
+const DEFAULT_DELTA_MAX_RATIO = 0.7;
+// Model weights and archives barely compress: stored as is, they zip many times faster.
+const STORED_EXTENSIONS = new Set([
+    '.pth', '.pt', '.bin', '.safetensors', '.ckpt', '.onnx', '.gguf', '.npz',
+    '.zip', '.7z', '.gz', '.xz', '.bz2', '.zst', '.whl',
+]);
+
+function sha256File(filePath) {
+    const hash = crypto.createHash('sha256');
+    const fd = fs.openSync(filePath, 'r');
+    const buffer = Buffer.alloc(1024 * 1024);
+    try {
+        let read;
+        while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, read));
+    } finally {
+        fs.closeSync(fd);
+    }
+    return hash.digest('hex');
+}
+
+// { 'python/python.exe': { size, sha256 }, ... } for every file of the app folder, sorted.
+function buildManifest(appDir) {
+    const files = {};
+    const walk = (dir, rel) => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        for (const entry of entries) {
+            const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+            if (!rel && EXCLUDED_TOP_LEVEL.has(entry.name)) continue;
+            if (entry.name === '__pycache__') continue;
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(full, relPath);
+            else if (entry.isFile()) files[relPath] = { size: fs.statSync(full).size, sha256: sha256File(full) };
+        }
+    };
+    walk(appDir, '');
+    return files;
+}
+
+function packageBaseName(appName, platform, profileName) {
+    return `${appName}-${platform}-${profileName}`;
+}
+
+// A version as it may appear in a file name (tags such as app/v1.2 hold a slash).
+function fileVersion(version) {
+    return String(version).replace(/[\\/:*?"<>|\s]/g, '_');
+}
+
+function packageNames(appName, platform, profileName) {
+    const base = packageBaseName(appName, platform, profileName);
+    return {
+        index: `${base}-update.json`,
+        full: version => `${base}-full-${fileVersion(version)}.zip`,
+        delta: (from, to) => `${base}-delta-${fileVersion(from)}-${fileVersion(to)}.zip`,
+        meta: version => `${base}-package-${fileVersion(version)}.json`,
+        metaPrefix: `${base}-package-`,
+    };
+}
+
+// owner/name of a GitHub URL, else ''.
+function githubRepository(url) {
+    const match = /github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(String(url || ''));
+    return match ? `${match[1]}/${match[2]}` : '';
+}
+
+// The update block of pyappify.yml for a profile (its own update, else the top-level one),
+// checked; sources default to the GitHub repository. Profiles do not inherit the first
+// profile's update: each profile's packages are separate downloads.
+function getUpdateConfig(config, repository, profile = {}) {
+    const block = profile.update && typeof profile.update === 'object' ? profile.update : config.update;
+    const update = block && typeof block === 'object' ? block : {};
+    const sources = Array.isArray(update.sources) ? update.sources : [];
+    const checked = sources.map((source, index) => {
+        if (!source || typeof source !== 'object') throw new Error(`update.sources[${index}] must be a mapping`);
+        const type = String(source.type || 'github').toLowerCase();
+        if (!SOURCE_TYPES.includes(type)) {
+            throw new Error(`update.sources[${index}].type must be one of ${SOURCE_TYPES.join(', ')}, got '${source.type}'`);
+        }
+        if (type === 'http' && !source.url) throw new Error(`update.sources[${index}] (http) needs url`);
+        if (type === 'mirrorchyan' && !source.rid) throw new Error(`update.sources[${index}] (mirrorchyan) needs rid`);
+        if (type === 'github' && !source.repo && !repository) {
+            throw new Error(`update.sources[${index}] (github) needs repo: no GitHub repository was detected`);
+        }
+        return { ...source, type };
+    });
+    if (!checked.length) {
+        if (!repository) throw new Error("package_update needs update.sources in pyappify.yml: no GitHub repository was detected");
+        checked.push({ type: 'github' });
+    }
+    return { sources: checked };
+}
+
+function createPackageMeta({ appName, profileName, platform, version, repository, update, files, python }) {
+    return {
+        format: FORMAT,
+        app: appName,
+        profile: profileName,
+        platform,
+        version,
+        repository: repository || '',
+        index_name: packageNames(appName, platform, profileName).index,
+        python: python || '',
+        update,
+        files,
+    };
+}
+
+function parentDirs(rel) {
+    const parts = rel.split('/');
+    const dirs = [];
+    for (let i = 1; i < parts.length; i++) dirs.push(parts.slice(0, i).join('/'));
+    return dirs;
+}
+
+// MirrorChyan's changes.json between two file maps; pyappify-package.json is always modified.
+function diffManifests(oldFiles, newFiles) {
+    const added = [];
+    const modified = [];
+    const deleted = [];
+    for (const [rel, info] of Object.entries(newFiles)) {
+        const old = oldFiles[rel];
+        if (!old) added.push(rel);
+        else if (old.sha256 !== info.sha256 || old.size !== info.size) modified.push(rel);
+    }
+    for (const rel of Object.keys(oldFiles)) if (!newFiles[rel]) deleted.push(rel);
+    const oldDirs = new Set(Object.keys(oldFiles).flatMap(parentDirs));
+    const newDirs = new Set(Object.keys(newFiles).flatMap(parentDirs));
+    const added_dir = [...newDirs].filter(dir => !oldDirs.has(dir)).sort();
+    const deleted_dir = [...oldDirs].filter(dir => !newDirs.has(dir)).sort();
+    modified.push(PACKAGE_FILE);
+    return { added: added.sort(), modified: modified.sort(), deleted: deleted.sort(), added_dir, deleted_dir };
+}
+
+function changedBytes(changes, files) {
+    return [...changes.added, ...changes.modified].reduce((sum, rel) => sum + (files[rel] ? files[rel].size : 0), 0);
+}
+
+// Zips the files `rels` of appDir plus `extra` ({ name: string content }) with paths relative to appDir.
+function createUpdateZip(archiver, appDir, rels, extra, zipPath) {
+    return new Promise((resolve, reject) => {
+        const output = fs.createWriteStream(zipPath);
+        const archive = archiver('zip', { zlib: { level: 9 } });
+        output.on('close', resolve);
+        output.on('error', reject);
+        archive.on('error', reject);
+        archive.pipe(output);
+        for (const rel of rels) {
+            const store = STORED_EXTENSIONS.has(path.extname(rel).toLowerCase());
+            archive.file(path.join(appDir, ...rel.split('/')), { name: rel, store });
+        }
+        for (const [name, content] of Object.entries(extra)) archive.append(content, { name });
+        archive.finalize();
+    });
+}
+
+function describeFile(filePath) {
+    return { file: path.basename(filePath), size: fs.statSync(filePath).size, sha256: sha256File(filePath) };
+}
+
+// The earlier versions incremental packages are built from: newest first, at most `count`,
+// older than `version`; releases only unless `version` is a prerelease.
+function selectBaseVersions(versions, version, count) {
+    const target = versionKey(version);
+    if (!target) return [];
+    const releaseOnly = isReleaseKey(target);
+    return versions
+        .map(item => ({ item, key: versionKey(item) }))
+        .filter(({ key }) => key && compareKeys(key, target) < 0 && (!releaseOnly || isReleaseKey(key)))
+        .sort((a, b) => compareKeys(b.key, a.key))
+        .slice(0, count)
+        .map(({ item }) => item);
+}
+
+// { version: package meta } of earlier versions from a folder of <base>-package-<version>.json files.
+function readBaseMetasFromDir(dir, names) {
+    const metas = {};
+    if (!dir || !fs.existsSync(dir)) return metas;
+    for (const file of fs.readdirSync(dir)) {
+        if (!file.startsWith(names.metaPrefix) || !file.endsWith('.json')) continue;
+        try {
+            const meta = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+            if (meta && meta.version && meta.files) metas[meta.version] = meta;
+        } catch {
+            // Not a package meta.
+        }
+    }
+    return metas;
+}
+
+async function fetchJson(fetchImpl, url, headers = {}) {
+    const response = await fetchImpl(url, { headers: { 'User-Agent': 'pyappify-action', ...headers } });
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+    return response.json();
+}
+
+// { version: package meta } of earlier releases of a GitHub repository, from their
+// <base>-package-<version>.json assets.
+async function fetchBaseMetasFromGithub(fetchImpl, repository, token, names, version, count, log) {
+    const headers = { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+    // Assets download from their public URL: a token must not follow the redirect to storage.
+    const releases = await fetchJson(fetchImpl, `https://api.github.com/repos/${repository}/releases?per_page=100`, headers);
+    const byTag = new Map();
+    for (const release of releases) {
+        if (release.draft || !release.tag_name) continue;
+        const asset = (release.assets || []).find(item => item.name === names.meta(release.tag_name));
+        if (asset) byTag.set(release.tag_name, asset);
+    }
+    const metas = {};
+    for (const tag of selectBaseVersions([...byTag.keys()], version, count)) {
+        const asset = byTag.get(tag);
+        try {
+            const meta = await fetchJson(fetchImpl, asset.browser_download_url);
+            if (meta && meta.files) metas[tag] = meta;
+        } catch (error) {
+            log(`Could not download ${asset.name}: ${error.message}`);
+        }
+    }
+    return metas;
+}
+
+// { version: package meta } of the latest version at an HTTP update folder.
+async function fetchBaseMetasFromHttp(fetchImpl, baseUrl, names, log) {
+    const base = baseUrl.replace(/\/+$/, '');
+    try {
+        const index = await fetchJson(fetchImpl, `${base}/${encodeURIComponent(names.index)}`);
+        const meta = await fetchJson(fetchImpl, `${base}/${encodeURIComponent(names.meta(index.version))}`);
+        return meta && meta.files ? { [index.version]: meta } : {};
+    } catch (error) {
+        log(`No earlier version at ${base}: ${error.message}`);
+        return {};
+    }
+}
+
+// Writes pyappify-package.json into appDir and the meta, full zip, incremental zips and
+// index into distDir. baseMetas: { version: meta } of earlier versions. Returns the files written.
+async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas, notes, deltaCount, deltaMaxRatio, log }) {
+    const names = packageNames(meta.app, meta.platform, meta.profile);
+    const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
+    fs.writeFileSync(path.join(appDir, PACKAGE_FILE), metaJson);
+    const written = [];
+
+    const metaPath = path.join(distDir, names.meta(meta.version));
+    fs.writeFileSync(metaPath, metaJson);
+    written.push(metaPath);
+
+    const fullPath = path.join(distDir, names.full(meta.version));
+    await createUpdateZip(archiver, appDir, [...Object.keys(meta.files), PACKAGE_FILE], {}, fullPath);
+    const full = describeFile(fullPath);
+    written.push(fullPath);
+    log(`Full update package ${full.file}: ${(full.size / 1024 ** 2).toFixed(1)} MB.`);
+
+    const deltas = [];
+    const bases = selectBaseVersions(Object.keys(baseMetas), meta.version, deltaCount);
+    for (const from of bases) {
+        const changes = diffManifests(baseMetas[from].files, meta.files);
+        const rels = [...changes.added, ...changes.modified];
+        const bytes = changedBytes(changes, meta.files);
+        const totalBytes = Object.values(meta.files).reduce((sum, info) => sum + info.size, 0);
+        if (totalBytes && bytes > deltaMaxRatio * totalBytes) {
+            log(`Skipping the incremental package from ${from}: it changes ${(100 * bytes / totalBytes).toFixed(0)}% of the files.`);
+            continue;
+        }
+        const deltaPath = path.join(distDir, names.delta(from, meta.version));
+        await createUpdateZip(archiver, appDir, rels, { [CHANGES_FILE]: `${JSON.stringify(changes, null, 2)}\n` }, deltaPath);
+        const delta = { from, ...describeFile(deltaPath) };
+        deltas.push(delta);
+        written.push(deltaPath);
+        log(`Incremental update package from ${from}: ${changes.added.length} added, ${changes.modified.length} modified, ` +
+            `${changes.deleted.length} deleted, ${(delta.size / 1024 ** 2).toFixed(1)} MB.`);
+    }
+    if (!bases.length) log('No earlier version found: only the full update package is built.');
+
+    const indexPath = path.join(distDir, names.index);
+    const index = { format: FORMAT, app: meta.app, profile: meta.profile, platform: meta.platform, version: meta.version, notes: notes || '', full, deltas };
+    fs.writeFileSync(indexPath, `${JSON.stringify(index, null, 2)}\n`);
+    written.push(indexPath);
+    return written;
+}
+
+// The bundled pyappify can apply update packages (pyappify 1.0.24+). '' when it can.
+function checkPackageUpdateSupport(appDir) {
+    const sitePackages = path.join(appDir, 'python', 'Lib', 'site-packages');
+    if (!fs.existsSync(path.join(sitePackages, 'pyappify', 'package_update.py'))) {
+        return 'the bundled Python has no pyappify package with update-package support (pyappify 1.0.24 or newer)';
+    }
+    return '';
+}
+
+function getDeltaCount(input) {
+    if (input === undefined || input === null || input === '') return DEFAULT_DELTA_COUNT;
+    const value = Number(input);
+    if (!Number.isInteger(value) || value < 0) throw new Error(`update_delta_count must be a whole number >= 0, got '${input}'`);
+    return value;
+}
+
+function getDeltaMaxRatio(input) {
+    if (input === undefined || input === null || input === '') return DEFAULT_DELTA_MAX_RATIO;
+    const value = Number(input);
+    if (!(value > 0 && value <= 1)) throw new Error(`update_delta_max_ratio must be in (0, 1], got '${input}'`);
+    return value;
+}
+
+module.exports = {
+    CHANGES_FILE,
+    PACKAGE_FILE,
+    buildManifest,
+    buildUpdatePackages,
+    checkPackageUpdateSupport,
+    createPackageMeta,
+    diffManifests,
+    fetchBaseMetasFromGithub,
+    fetchBaseMetasFromHttp,
+    fileVersion,
+    getDeltaCount,
+    getDeltaMaxRatio,
+    getUpdateConfig,
+    githubRepository,
+    packageNames,
+    readBaseMetasFromDir,
+    selectBaseVersions,
+};
 
 
 /***/ }),
@@ -73101,6 +73477,21 @@ const { buildLocalSetupConfig, createSourceSnapshot, hasGitSource, stripGitSourc
 const { RECENT_COMMITS, SHORT_HASH_LENGTH, buildReleaseNotes, recentCommitNotes } = __nccwpck_require__(6521);
 const { changelogVersion, isVersionTag, sortVersionTags } = __nccwpck_require__(3547);
 const {
+    buildManifest,
+    buildUpdatePackages,
+    checkPackageUpdateSupport,
+    createPackageMeta,
+    fetchBaseMetasFromGithub,
+    fetchBaseMetasFromHttp,
+    getDeltaCount,
+    getDeltaMaxRatio,
+    getUpdateConfig,
+    githubRepository,
+    packageNames,
+    readBaseMetasFromDir,
+} = __nccwpck_require__(5810);
+const {
+    buildPackageUpdaterCmd,
     buildRunCmd,
     buildUpdaterCmd,
     checkUpdaterSupport,
@@ -73259,6 +73650,35 @@ async function detachLocalSource(dataDir, appName, repoPath) {
     fs.writeFileSync(appJsonPath, JSON.stringify(appJson, null, 2));
 }
 
+// owner/name of the app's GitHub repository: the workflow's, else a profile's git_url,
+// else the checkout's origin.
+async function getRepository(config) {
+    if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
+    for (const profile of config.profiles || []) {
+        const repository = githubRepository(profile.git_url);
+        if (repository) return repository;
+    }
+    return githubRepository((await gitOutput(['remote', 'get-url', 'origin'])).trim());
+}
+
+// { version: package meta } of the earlier versions incremental packages start from.
+async function getBaseMetas({ names, version, repository, deltaCount, baseUrl, baseDir }) {
+    const log = message => core.info(message);
+    if (!deltaCount) return {};
+    if (baseDir) return readBaseMetasFromDir(baseDir, names);
+    if (baseUrl) return fetchBaseMetasFromHttp(fetch, baseUrl, names, log);
+    if (!repository) return {};
+    try {
+        // Local runs get action.yml's unexpanded default, which is no token.
+        const tokenInput = core.getInput('github_token');
+        const token = process.env.GITHUB_TOKEN || (tokenInput.startsWith('${{') ? '' : tokenInput);
+        return await fetchBaseMetasFromGithub(fetch, repository, token, names, version, deltaCount, log);
+    } catch (error) {
+        core.warning(`Could not read earlier releases of ${repository}: ${error.message}. Building only the full update package.`);
+        return {};
+    }
+}
+
 async function run() {
     try {
         const buildExeOnly = core.getBooleanInput('build_exe_only');
@@ -73269,6 +73689,11 @@ async function run() {
         const packageZipUpdater = core.getBooleanInput('package_zip_updater');
         const useGitUrl = core.getBooleanInput('use_git_url');
         const stripPythonInput = core.getBooleanInput('strip_python');
+        const packageUpdate = core.getBooleanInput('package_update');
+        const deltaCount = getDeltaCount(core.getInput('update_delta_count'));
+        const deltaMaxRatio = getDeltaMaxRatio(core.getInput('update_delta_max_ratio'));
+        const updateBaseUrl = core.getInput('update_base_url');
+        const updateBaseDir = core.getInput('update_base_dir') || process.env.PYAPPIFY_UPDATE_BASE_DIR || '';
         if (!buildExeOnly && !buildSetup && !packageZip) {
             throw new Error('At least one of build_setup or package_zip must be true.');
         }
@@ -73290,6 +73715,9 @@ async function run() {
         if (!appName || !config.profiles) throw new Error(`'name' or 'profiles' not found in ${configFile}.`);
         const localSource = usesLocalSource(config, useGitUrl);
         const keepReleases = localSource ? null : getKeepReleases(config);
+        const repository = packageUpdate ? await getRepository(config) : '';
+        // Checked up front, so a bad update block fails before the long build.
+        if (packageUpdate) for (const profile of config.profiles) getUpdateConfig(config, repository, profile);
 
         const appDistDir = path.join(distDir, appName);
         fs.mkdirSync(appDistDir, { recursive: true });
@@ -73478,6 +73906,30 @@ async function run() {
             if (keepReleases && fs.existsSync(bundledRepoPath)) {
                 await trimRepo(exec.exec, bundledRepoPath, keepReleases, message => core.info(message));
             }
+            const appDataPath = path.join(generatedDataPath, 'apps', appName);
+            let withPackageUpdater = false;
+            if (packageUpdate && fs.existsSync(appDataPath)) {
+                core.startGroup(`Building update packages for profile ${profile.name}`);
+                const version = preparedVersion || setupVersion || await getAppVersion();
+                if (!version) throw new Error('package_update needs an app version: push a version tag or set app_version.');
+                const names = packageNames(appName, platform, profile.name);
+                const baseMetas = await getBaseMetas({
+                    names, version, repository, deltaCount, baseUrl: updateBaseUrl, baseDir: updateBaseDir,
+                });
+                const meta = createPackageMeta({
+                    appName, profileName: profile.name, platform, version, repository,
+                    update: getUpdateConfig(config, repository, profile), files: buildManifest(appDataPath),
+                });
+                await buildUpdatePackages(archiver, {
+                    appDir: appDataPath, distDir, meta, baseMetas,
+                    notes: releaseNotes ? releaseNotes.notes : '',
+                    deltaCount, deltaMaxRatio, log: message => core.info(message),
+                });
+                const issue = checkPackageUpdateSupport(appDataPath);
+                if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
+                withPackageUpdater = !issue;
+                core.endGroup();
+            }
             if (packageZip) {
                 if (!fs.existsSync(generatedDataPath)) {
                     throw new Error(`package_zip is enabled but no data was generated at ${generatedDataPath}`);
@@ -73485,8 +73937,9 @@ async function run() {
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
                 if (!mainScript) throw new Error(`main_script not set for profile ${profile.name}`);
                 const runCmdName = `${appName}.cmd`;
-                const updaterIssue = packageZipUpdater && !localSource ? checkUpdaterSupport(generatedDataPath, appName) : '';
-                const withUpdater = packageZipUpdater && !localSource && !updaterIssue;
+                const gitUpdater = packageZipUpdater && !localSource && !packageUpdate;
+                const updaterIssue = gitUpdater ? checkUpdaterSupport(generatedDataPath, appName) : '';
+                const withUpdater = gitUpdater && !updaterIssue;
                 if (updaterIssue) core.warning(`Skipping ${getUpdaterCmdName(appName)}: ${updaterIssue}.`);
                 const cmdFiles = [{
                     name: runCmdName,
@@ -73495,12 +73948,19 @@ async function run() {
                         profileName: profile.name,
                         scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript),
                         pythonPath: getProfilePythonPath(config.profiles, profile),
-                        // With the updater the version changes after packaging, so pyappify reads it from the repo.
-                        appVersion: withUpdater ? '' : readPreparedAppVersion(generatedDataPath, appName),
+                        // With an updater the version changes after packaging, so pyappify reads it
+                        // from the repo or pyappify-package.json.
+                        appVersion: withUpdater || packageUpdate ? '' : readPreparedAppVersion(generatedDataPath, appName),
                         admin: getProfileValue(config.profiles, profile, 'admin') === true,
                         usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
                     }),
                 }];
+                if (withPackageUpdater && packageZipUpdater) {
+                    cmdFiles.push({
+                        name: getUpdaterCmdName(appName),
+                        content: buildPackageUpdaterCmd({ appName, profileName: profile.name, runCmdName }),
+                    });
+                }
                 if (withUpdater) {
                     cmdFiles.push({
                         name: getUpdaterCmdName(appName),
