@@ -62968,7 +62968,9 @@ const FORMAT = 1;
 // Never part of an update: launcher state, git data, the client's own state.
 const EXCLUDED_TOP_LEVEL = new Set(['repo', 'app.json', '.update', 'update-settings.json', PACKAGE_FILE]);
 const SOURCE_TYPES = ['github', 'http', 'mirrorchyan'];
-const DEFAULT_DELTA_COUNT = 3;
+// pyappify 1.0.26+ reads the changed files from the full package with range requests,
+// so one incremental package, from the previous release, only serves older clients.
+const DEFAULT_DELTA_COUNT = 1;
 const DEFAULT_DELTA_MAX_RATIO = 0.7;
 // Model weights and archives barely compress: stored as is, they zip many times faster.
 const STORED_EXTENSIONS = new Set([

@@ -91,7 +91,7 @@ test('names, repositories and numeric inputs', () => {
     assert.strictEqual(fileVersion('v1.0 beta'), 'v1.0_beta');
     assert.strictEqual(githubRepository('https://github.com/ok-oldking/ok-script-app-update.git'), 'ok-oldking/ok-script-app-update');
     assert.strictEqual(githubRepository('https://cnb.cool/ok-oldking/ok-script-app.git'), '');
-    assert.strictEqual(getDeltaCount(''), 3);
+    assert.strictEqual(getDeltaCount(''), 1);
     assert.strictEqual(getDeltaCount('0'), 0);
     assert.throws(() => getDeltaCount('-1'));
     assert.strictEqual(getDeltaMaxRatio(''), 0.7);

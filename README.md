@@ -149,7 +149,7 @@ All inputs are optional.
 | `use_git_url` | `true` | `false` packages the app's local files instead of cloning `git_url`. See [packaging without a git repo](#packaging-without-a-git-repo). |
 | `app_version` | pushed tag | Exact app tag to package, prereleases included. On tag builds it defaults to that tag. Set it for manual or branch builds; otherwise they package the latest stable tag. |
 | `package_update` | `false` | Build [update packages](#update-packages-without-git-and-pip): a full zip and incremental zips per profile, for updates without git and pip. |
-| `update_delta_count` | `3` | How many earlier versions get an incremental package to this one. `0` builds only the full package. |
+| `update_delta_count` | `1` | How many earlier versions get an incremental package to this one. pyappify 1.0.26+ reads the changed files from the full package instead, so this only serves installs on 1.0.24-1.0.25. `0` builds only the full package. |
 | `update_delta_max_ratio` | `0.7` | Skip an incremental package whose changed files exceed this share of the full size. |
 | `update_base_dir` | | Folder of earlier `<name>-<platform>-<profile>-package-<version>.json` files to diff against (local builds also read `PYAPPIFY_UPDATE_BASE_DIR`). Default: the repository's GitHub releases. |
 | `update_base_url` | | An `http` update folder to diff against instead of GitHub releases. |
@@ -206,7 +206,7 @@ When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged 
 With `package_update: true`, each profile also gets update packages. Installed archives then update by replacing files: no git, no pip, no package index on the user's machine. This also works for apps [packaged without a git repo](#packaging-without-a-git-repo). Add the client to the app's requirements:
 
 ```
-pyappify>=1.0.24
+pyappify>=1.0.26
 ```
 
 A copy of pyappify's source in the app folder (`working/pyappify`, as ok-script's `inline_ok_requirements` makes) works too.
@@ -217,12 +217,12 @@ For each profile, `pyappify_dist/` gets:
 |---|---|
 | `my-app-win32-release-update.json` | The index: version, release notes, the full package and the incremental ones, with sizes and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
 | `my-app-win32-release-full-v1.2.0.zip` | The full package: the app folder (`python` and `working`) and `pyappify-package.json`. |
-| `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count`. |
+| `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count` (default 1). Only installs on pyappify 1.0.24-1.0.25 need them. |
 | `my-app-win32-release-package-v1.2.0.json` | The version's file list (size and sha256 of every file). Later builds download it to build their incremental packages, so keep it in the release. |
 
 Upload all of them to the release (the sample workflow's `files: pyappify_dist/*` does). The first release has no earlier file list, so it gets only the full package.
 
-The app reads `pyappify-package.json` for its version and update sources. `pyappify.get_version_list()` and `pyappify.update_to_version()` use the packages, and so does the archive's `my-app-updater.cmd` (a console that shows the newest version and its notes, then updates). An update downloads the incremental package for the installed version. It uses the full package if there is none, or if the installed files no longer match. Once the app exits, the update moves the replaced files into a backup, writes the new ones and checks their sha256. On any error it restores the backup, retries once with the full package, then restarts the app. Files that belong to neither version, such as settings, logs and user data, are never touched.
+The app reads `pyappify-package.json` for its version and update sources. `pyappify.get_version_list()` and `pyappify.update_to_version()` use the packages, and so does the archive's `my-app-updater.cmd` (a console that shows the newest version and its notes, then updates). An update needs only the files that changed since the installed version, whichever version that is. pyappify reads the full package's file index with an HTTP range request, compares the new file list with the installed one and fetches just the changed files' bytes from the full package (neighbouring files in one request, up to 6 requests at a time). GitHub release downloads, MirrorChyan links and most HTTP servers answer range requests. A prebuilt incremental package for the installed version is used first when the release has one. The full package is downloaded when the server ignores ranges, when most files changed, or when the installed files no longer match. Once the app exits, the update moves the replaced files into a backup, writes the new ones and checks their sha256. On any error it restores the backup, retries once with the full package, then restarts the app. Files that belong to neither version, such as settings, logs and user data, are never touched.
 
 Sources, in `pyappify.yml`:
 
@@ -239,7 +239,7 @@ update:
 
 - **github**: versions and notes come from the repository's releases (the release body is the update note). The packages download from the release assets.
 - **http**: the folder must hold the latest index and the packages it names. Its `notes` are the update notes.
-- **mirrorchyan**: versions and notes come from MirrorChyan. Upload each version's full zip to the resource with [MirrorChyan/uploading-action](https://github.com/MirrorChyan/uploading-action) (`filetype: latest-release`, `filename: my-app-win32-release-full-*.zip`). MirrorChyan builds its own incremental packages in the same `changes.json` format. Downloading from MirrorChyan needs the user's CDK, set in the app with `pyappify.set_mirrorchyan_cdk(cdk)` or with `my-app-updater.cmd --cdk <cdk>`. Without a CDK, MirrorChyan still provides the version and notes, and the package comes from the next source.
+- **mirrorchyan**: versions and notes come from MirrorChyan. Upload each version's full zip to the resource with [MirrorChyan/uploading-action](https://github.com/MirrorChyan/uploading-action) (`filetype: latest-release`, `filename: my-app-win32-release-full-*.zip`). When MirrorChyan offers its own incremental package (same `changes.json` format) pyappify uses it; when it offers the full package, pyappify reads just the changed files from it with range requests. Downloading from MirrorChyan needs the user's CDK, set in the app with `pyappify.set_mirrorchyan_cdk(cdk)` or with `my-app-updater.cmd --cdk <cdk>`. Without a CDK, MirrorChyan still provides the version and notes, and the package comes from the next source. Checking for updates never sends the CDK: MirrorChyan counts every query with a CDK against its daily downloads.
 
 `pyappify.set_update_source("mirrorchyan")` makes a source the first one tried, and `pyappify.get_update_sources()` lists them.
 

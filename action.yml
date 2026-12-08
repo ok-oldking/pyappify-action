@@ -59,15 +59,15 @@ inputs:
     default: true
 
   package_update:
-    description: Build update packages per profile, for updates without git and pip. pyappify_dist gets <name>-<platform>-<profile>-update.json (the index), a full zip, incremental zips from up to update_delta_count earlier versions and <...>-package-<version>.json (the file list later builds diff against). Upload them all to the release. Archives then get a <name>-updater.cmd that applies them. Sources (GitHub releases by default, any HTTP folder, MirrorChyan) are set under update.sources in pyappify.yml. Needs pyappify 1.0.24 or newer in the app, in site-packages or inlined into the app folder.
+    description: Build update packages per profile, for updates without git and pip. pyappify_dist gets <name>-<platform>-<profile>-update.json (the index), a full zip, incremental zips from up to update_delta_count earlier versions and <...>-package-<version>.json (the file list later builds diff against). Upload them all to the release. pyappify 1.0.26+ needs no incremental zips, as it downloads just the changed files from the full zip with HTTP range requests (GitHub, MirrorChyan and most HTTP servers support them). Archives then get a <name>-updater.cmd that applies them. Sources (GitHub releases by default, any HTTP folder, MirrorChyan) are set under update.sources in pyappify.yml. Needs pyappify 1.0.24 or newer in the app, in site-packages or inlined into the app folder.
     required: false
     type: boolean
     default: false
 
   update_delta_count:
-    description: How many earlier versions get an incremental package to this one (releases only, unless this version is a prerelease). Their file lists come from update_base_dir, update_base_url or the repository's GitHub releases. 0 builds only the full package.
+    description: How many earlier versions get an incremental package to this one (releases only, unless this version is a prerelease). Their file lists come from update_base_dir, update_base_url or the repository's GitHub releases. Apps on pyappify 1.0.26+ read the changed files from the full package instead, so the default 1 only serves installs on 1.0.24-1.0.25; 0 builds only the full package.
     required: false
-    default: '3'
+    default: '1'
 
   update_delta_max_ratio:
     description: Skip an incremental package whose changed files exceed this share of the full version's size; the client then downloads the full package.
