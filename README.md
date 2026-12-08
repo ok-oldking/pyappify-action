@@ -209,6 +209,8 @@ With `package_update: true`, each profile also gets update packages. Installed a
 pyappify>=1.0.24
 ```
 
+A copy of pyappify's source in the app folder (`working/pyappify`, as ok-script's `inline_ok_requirements` makes) works too.
+
 For each profile, `pyappify_dist/` gets:
 
 | File | What it is |

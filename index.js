@@ -19,6 +19,7 @@ const {
     buildUpdatePackages,
     checkPackageUpdateSupport,
     createPackageMeta,
+    findPackageUpdateSupport,
     fetchBaseMetasFromGithub,
     fetchBaseMetasFromHttp,
     getDeltaCount,
@@ -446,6 +447,7 @@ async function run() {
             }
             const appDataPath = path.join(generatedDataPath, 'apps', appName);
             let withPackageUpdater = false;
+            let inlinedPyappify = false;
             if (packageUpdate && fs.existsSync(appDataPath)) {
                 core.startGroup(`Building update packages for profile ${profile.name}`);
                 const version = preparedVersion || setupVersion || await getAppVersion();
@@ -466,6 +468,7 @@ async function run() {
                 const issue = checkPackageUpdateSupport(appDataPath);
                 if (issue) core.warning(`Update packages were built, but the app cannot apply them: ${issue}.`);
                 withPackageUpdater = !issue;
+                inlinedPyappify = findPackageUpdateSupport(appDataPath) === 'working';
                 core.endGroup();
             }
             if (packageZip) {
@@ -496,7 +499,7 @@ async function run() {
                 if (withPackageUpdater && packageZipUpdater) {
                     cmdFiles.push({
                         name: getUpdaterCmdName(appName),
-                        content: buildPackageUpdaterCmd({ appName, profileName: profile.name, runCmdName }),
+                        content: buildPackageUpdaterCmd({ appName, profileName: profile.name, runCmdName, inlinedPyappify }),
                     });
                 }
                 if (withUpdater) {

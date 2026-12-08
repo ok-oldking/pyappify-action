@@ -232,7 +232,8 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
 
 // The updater cmd of archives with update packages: a console that shows the newest version
 // and its notes, downloads its package and restarts the app through the run cmd.
-function buildPackageUpdaterCmd({ appName, profileName, runCmdName }) {
+// inlinedPyappify: pyappify's source lives in working, not site-packages.
+function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyappify = false }) {
     const appBase = `%~dp0data\\apps\\${appName}`;
     const lines = [
         '@echo off',
@@ -246,6 +247,7 @@ function buildPackageUpdaterCmd({ appName, profileName, runCmdName }) {
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
         'set "PYTHONIOENCODING=utf-8"',
         'set "PYTHONNOUSERSITE=1"',
+        ...(inlinedPyappify ? [`set "PYTHONPATH=${appBase}\\working"`] : []),
         // Never start inside working: the update replaces its files.
         `cd /d "${appBase}"`,
         `"${appBase}\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0${runCmdName}" %*`,

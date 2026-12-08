@@ -164,3 +164,12 @@ test('fetchBaseMetasFromGithub downloads the package lists of earlier releases',
     assert.strictEqual(requests[1].url, 'https://dl/v1');
     assert.strictEqual(requests[1].auth, undefined);
 });
+
+test('findPackageUpdateSupport finds pyappify in site-packages or inlined in working', () => {
+    const { findPackageUpdateSupport, checkPackageUpdateSupport } = require('./update-package');
+    assert.strictEqual(findPackageUpdateSupport(makeApp({ 'python/Lib/site-packages/pyappify/package_update.py': '' })), 'site-packages');
+    assert.strictEqual(findPackageUpdateSupport(makeApp({ 'working/pyappify/package_update.py': '' })), 'working');
+    const old = makeApp({ 'python/Lib/site-packages/pyappify/__init__.py': '' });
+    assert.strictEqual(findPackageUpdateSupport(old), '');
+    assert.match(checkPackageUpdateSupport(old), /1.0.24/);
+});

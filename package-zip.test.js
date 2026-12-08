@@ -211,4 +211,7 @@ test('buildPackageUpdaterCmd runs the package updater and restarts through the r
     assert.ok(cmd.includes('"%~dp0data\\apps\\my-app\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0my-app.cmd" %*\r\n'));
     assert.ok(cmd.includes('set "PYAPPIFY_APP_PROFILE=release"'));
     assert.ok(cmd.endsWith('exit /b %ERRORLEVEL%\r\n'));
+    assert.ok(!cmd.includes('PYTHONPATH=%'));
+    const inlined = buildPackageUpdaterCmd({ appName: 'my-app', profileName: 'release', runCmdName: 'my-app.cmd', inlinedPyappify: true });
+    assert.ok(inlined.includes('set "PYTHONPATH=%~dp0data\\apps\\my-app\\working"\r\n'));
 });

@@ -297,13 +297,19 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, baseMetas,
     return written;
 }
 
-// The bundled pyappify can apply update packages (pyappify 1.0.24+). '' when it can.
-function checkPackageUpdateSupport(appDir) {
-    const sitePackages = path.join(appDir, 'python', 'Lib', 'site-packages');
-    if (!fs.existsSync(path.join(sitePackages, 'pyappify', 'package_update.py'))) {
-        return 'the bundled Python has no pyappify package with update-package support (pyappify 1.0.24 or newer)';
-    }
+// Where the app imports a pyappify that applies update packages (1.0.24+): 'site-packages',
+// 'working' (its source copied into the app, as ok-script's inline_ok_requirements does) or ''.
+function findPackageUpdateSupport(appDir) {
+    if (fs.existsSync(path.join(appDir, 'python', 'Lib', 'site-packages', 'pyappify', 'package_update.py'))) return 'site-packages';
+    if (fs.existsSync(path.join(appDir, 'working', 'pyappify', 'package_update.py'))) return 'working';
     return '';
+}
+
+// '' when the app can apply update packages, otherwise why not.
+function checkPackageUpdateSupport(appDir) {
+    return findPackageUpdateSupport(appDir)
+        ? ''
+        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.24 or newer)';
 }
 
 function getDeltaCount(input) {
@@ -326,6 +332,7 @@ module.exports = {
     buildManifest,
     buildUpdatePackages,
     checkPackageUpdateSupport,
+    findPackageUpdateSupport,
     createPackageMeta,
     diffManifests,
     fetchBaseMetasFromGithub,
