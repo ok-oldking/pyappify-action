@@ -148,12 +148,7 @@ All inputs are optional.
 | `add_version_name` | `false` | Append the app version to installer and archive names: the tag version without its name prefix and `v` (`release-v1.2.0` gives `1.2.0`). Without a workflow tag it is the newest version tag reachable from the checkout, else the checkout's short commit hash, with a warning. |
 | `use_git_url` | `true` | `false` packages the app's local files instead of cloning `git_url`. See [packaging without a git repo](#packaging-without-a-git-repo). |
 | `app_version` | pushed tag | Exact app tag to package, prereleases included. On tag builds it defaults to that tag. Set it for manual or branch builds; otherwise they package the latest stable tag. |
-| `package_update` | `false` | Build [update packages](#update-packages-without-git-and-pip): a full zip and incremental zips per profile, for updates without git and pip. |
-| `update_delta_count` | `1` | How many earlier versions get an incremental package to this one. Without one, pyappify reads the changed files from the full package with range requests, so more are rarely worth it. `0` builds only the full package. |
-| `update_delta_max_ratio` | `0.7` | Skip an incremental package whose changed files exceed this share of the full size. |
-| `update_base_dir` | | Folder of earlier `<name>-<platform>-<profile>-package-<version>.json` files to diff against (local builds also read `PYAPPIFY_UPDATE_BASE_DIR`). Default: the repository's GitHub releases. |
-| `update_base_url` | | An `http` update folder to diff against instead of GitHub releases. |
-| `github_token` | `github.token` | Reads earlier releases' package lists. |
+| `package_update` | `false` | Build [update packages](#update-packages-without-git-and-pip): a full zip per profile, for updates without git and pip. |
 | `build_exe_only` | `false` | Only build the launcher exe and output its path, so you can code-sign it. Then run the action again in the same job to package with the signed exe. |
 
 At least one of `build_setup` and `package_zip` must be `true`.
@@ -215,14 +210,12 @@ For each profile, `pyappify_dist/` gets:
 
 | File | What it is |
 |---|---|
-| `my-app-win32-release-update.json` | The index: version, release notes, the full package and the incremental ones, with sizes and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
+| `my-app-win32-release-update.json` | The index: version, release notes and the full package, with its size and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
 | `my-app-win32-release-full-v1.2.0.zip` | The full package, laid out like the portable archive: `my-app.cmd` and `my-app-updater.cmd` at the root, and the app folder `data/apps/my-app` (`python`, `working`, `app.json` and `pyappify-package.json`). Unpacked, it runs like the archive; MirrorChyan hands it out as the app's download. Updates write only the files in `pyappify-package.json`, never the cmds or `app.json`. |
-| `my-app-win32-release-delta-v1.1.0-v1.2.0.zip` | An incremental package from an earlier version: only the added and modified files, plus `changes.json` listing them and the deleted ones. One per earlier version, up to `update_delta_count` (default 1). Same layout as the full package. |
-| `my-app-win32-release-package-v1.2.0.json` | The version's file list (size and sha256 of every file). Later builds download it to build their incremental packages, so keep it in the release. |
 
-Upload all of them to the release (the sample workflow's `files: pyappify_dist/*` does). The first release has no earlier file list, so it gets only the full package.
+Upload both to the release (the sample workflow's `files: pyappify_dist/*` does).
 
-The app reads `pyappify-package.json` for its version and update sources. `pyappify.get_version_list()` and `pyappify.update_to_version()` use the packages, and so does the archive's `my-app-updater.cmd` (a console that shows the newest version and its notes, then updates). An update needs only the files that changed since the installed version, whichever version that is. pyappify reads the full package's file index with an HTTP range request, compares the new file list with the installed one and fetches just the changed files' bytes from the full package (neighbouring files in one request, up to 6 requests at a time). GitHub release downloads, MirrorChyan links and most HTTP servers answer range requests. A prebuilt incremental package for the installed version is used first when the release has one. The full package is downloaded when the server ignores ranges, when most files changed, or when the installed files no longer match. Once the app exits, the update moves the replaced files into a backup, writes the new ones and checks their sha256. On any error it restores the backup, retries once with the full package, then restarts the app. Files that belong to neither version, such as settings, logs and user data, are never touched.
+The app reads `pyappify-package.json` for its version and update sources. `pyappify.get_version_list()` and `pyappify.update_to_version()` use the packages, and so does the archive's `my-app-updater.cmd` (a console that shows the newest version and its notes, then updates). An update needs only the files that changed since the installed version, whichever version that is. pyappify reads the full package's file index with an HTTP range request, compares the new file list with the installed one and fetches just the changed files' bytes from the full package (neighbouring files in one request, up to 6 requests at a time). GitHub release downloads, MirrorChyan links and most HTTP servers answer range requests. The full package is downloaded when the server ignores ranges, when most files changed, or when the installed files no longer match. Once the app exits, the update moves the replaced files into a backup, writes the new ones and checks their sha256. On any error it restores the backup, retries once with the full package, then restarts the app. Files that belong to neither version, such as settings, logs and user data, are never touched.
 
 Sources, in `pyappify.yml`:
 

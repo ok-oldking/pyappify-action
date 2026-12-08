@@ -21,14 +21,8 @@ const {
     checkPackageUpdateSupport,
     createPackageMeta,
     findPackageUpdateSupport,
-    fetchBaseMetasFromGithub,
-    fetchBaseMetasFromHttp,
-    getDeltaCount,
-    getDeltaMaxRatio,
     getUpdateConfig,
     githubRepository,
-    packageNames,
-    readBaseMetasFromDir,
 } = require('./update-package');
 const {
     buildPackageUpdaterCmd,
@@ -201,24 +195,6 @@ async function getRepository(config) {
     return githubRepository((await gitOutput(['remote', 'get-url', 'origin'])).trim());
 }
 
-// { version: package meta } of the earlier versions incremental packages start from.
-async function getBaseMetas({ names, version, repository, deltaCount, baseUrl, baseDir }) {
-    const log = message => core.info(message);
-    if (!deltaCount) return {};
-    if (baseDir) return readBaseMetasFromDir(baseDir, names);
-    if (baseUrl) return fetchBaseMetasFromHttp(fetch, baseUrl, names, log);
-    if (!repository) return {};
-    try {
-        // Local runs get action.yml's unexpanded default, which is no token.
-        const tokenInput = core.getInput('github_token');
-        const token = process.env.GITHUB_TOKEN || (tokenInput.startsWith('${{') ? '' : tokenInput);
-        return await fetchBaseMetasFromGithub(fetch, repository, token, names, version, deltaCount, log);
-    } catch (error) {
-        core.warning(`Could not read earlier releases of ${repository}: ${error.message}. Building only the full update package.`);
-        return {};
-    }
-}
-
 async function run() {
     try {
         const buildExeOnly = core.getBooleanInput('build_exe_only');
@@ -230,10 +206,6 @@ async function run() {
         const useGitUrl = core.getBooleanInput('use_git_url');
         const stripPythonInput = core.getBooleanInput('strip_python');
         const packageUpdate = core.getBooleanInput('package_update');
-        const deltaCount = getDeltaCount(core.getInput('update_delta_count'));
-        const deltaMaxRatio = getDeltaMaxRatio(core.getInput('update_delta_max_ratio'));
-        const updateBaseUrl = core.getInput('update_base_url');
-        const updateBaseDir = core.getInput('update_base_dir') || process.env.PYAPPIFY_UPDATE_BASE_DIR || '';
         if (!buildExeOnly && !buildSetup && !packageZip) {
             throw new Error('At least one of build_setup or package_zip must be true.');
         }
@@ -457,10 +429,6 @@ async function run() {
                 core.startGroup(`Building update packages for profile ${profile.name}`);
                 const version = preparedVersion || setupVersion || await getAppVersion();
                 if (!version) throw new Error('package_update needs an app version: push a version tag or set app_version.');
-                const names = packageNames(appName, platform, profile.name);
-                const baseMetas = await getBaseMetas({
-                    names, version, repository, deltaCount, baseUrl: updateBaseUrl, baseDir: updateBaseDir,
-                });
                 const meta = createPackageMeta({
                     appName, profileName: profile.name, platform, version, repository,
                     update: getUpdateConfig(config, repository, profile), files: buildManifest(appDataPath),
@@ -492,9 +460,9 @@ async function run() {
                     }
                 }
                 await buildUpdatePackages(archiver, {
-                    appDir: appDataPath, distDir, meta, baseMetas,
+                    appDir: appDataPath, distDir, meta,
                     notes: releaseNotes ? releaseNotes.notes : '',
-                    deltaCount, deltaMaxRatio, log: message => core.info(message), fullExtra,
+                    log: message => core.info(message), fullExtra,
                 });
                 core.endGroup();
             }

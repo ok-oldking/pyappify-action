@@ -59,33 +59,10 @@ inputs:
     default: true
 
   package_update:
-    description: Build update packages per profile, for updates without git and pip. pyappify_dist gets <name>-<platform>-<profile>-update.json (the index), a full zip, incremental zips from up to update_delta_count earlier versions and <...>-package-<version>.json (the file list later builds diff against). Upload them all to the release. Without an incremental zip pyappify downloads just the changed files from the full zip with HTTP range requests (GitHub, MirrorChyan and most HTTP servers support them). The zips are laid out like the portable archive (cmds at the root, the app under data/apps/<name>). Archives then get a <name>-updater.cmd that applies them. Sources (GitHub releases by default, any HTTP folder, MirrorChyan) are set under update.sources in pyappify.yml. Needs pyappify 1.0.27 or newer in the app, in site-packages or inlined into the app folder.
+    description: Build update packages per profile, for updates without git and pip. pyappify_dist gets <name>-<platform>-<profile>-update.json (the index) and a full zip; upload both to the release. pyappify downloads just the changed files from the full zip with HTTP range requests (GitHub, MirrorChyan and most HTTP servers support them). The zip is laid out like the portable archive (cmds at the root, the app under data/apps/<name>). Archives then get a <name>-updater.cmd that applies them. Sources (GitHub releases by default, any HTTP folder, MirrorChyan) are set under update.sources in pyappify.yml. Needs pyappify 1.0.27 or newer in the app, in site-packages or inlined into the app folder.
     required: false
     type: boolean
     default: false
-
-  update_delta_count:
-    description: How many earlier versions get an incremental package to this one (releases only, unless this version is a prerelease). Their file lists come from update_base_dir, update_base_url or the repository's GitHub releases. Without one, pyappify reads the changed files from the full package with range requests; 0 builds only the full package.
-    required: false
-    default: '1'
-
-  update_delta_max_ratio:
-    description: Skip an incremental package whose changed files exceed this share of the full version's size; the client then downloads the full package.
-    required: false
-    default: '0.7'
-
-  update_base_url:
-    description: An HTTP folder holding the latest index and package file list (an http update source), to diff against instead of GitHub releases.
-    required: false
-
-  update_base_dir:
-    description: A local folder of earlier <name>-<platform>-<profile>-package-<version>.json files to diff against instead of GitHub releases. Local builds also read PYAPPIFY_UPDATE_BASE_DIR.
-    required: false
-
-  github_token:
-    description: Token for reading earlier releases' package file lists.
-    required: false
-    default: ${{ github.token }}
 
 outputs:
   dist-path:
