@@ -84,19 +84,19 @@ test('buildUpdatePackages writes the full zip and the index', async () => {
     // outside the file list installs are checked against.
     // Entry names are stored uncompressed in the zip's headers.
     const fullZip = fs.readFileSync(path.join(dist, 'app-win32-p-full-v1.1.0.zip'));
-    assert.ok(fullZip.includes('data/apps/app/working/main.py'));
-    assert.ok(fullZip.includes('data/apps/app/pyappify-package.json'));
-    assert.ok(fullZip.includes('app.cmd'));
+    assert.ok(fullZip.includes('app/data/apps/app/working/main.py'));
+    assert.ok(fullZip.includes('app/data/apps/app/pyappify-package.json'));
+    assert.ok(fullZip.includes('app/app.cmd'));
     assert.ok(!('app.cmd' in meta.files));
 });
 
 test('findPackageUpdateSupport finds pyappify in site-packages or inlined in working', () => {
     const { findPackageUpdateSupport, checkPackageUpdateSupport } = require('./update-package');
-    const apply = 'def app_prefix(names):';
+    const apply = 'PACKAGE_LAYOUT = 2\n';
     assert.strictEqual(findPackageUpdateSupport(makeApp({ 'python/Lib/site-packages/pyappify/package_apply.py': apply })), 'site-packages');
     assert.strictEqual(findPackageUpdateSupport(makeApp({ 'working/pyappify/package_apply.py': apply })), 'working');
-    // 1.0.24-1.0.26 apply only packages rooted at the app folder.
-    const old = makeApp({ 'python/Lib/site-packages/pyappify/package_apply.py': 'def plan_changes():' });
+    // 1.0.24-1.0.27 cannot apply packages in a top folder.
+    const old = makeApp({ 'python/Lib/site-packages/pyappify/package_apply.py': 'def app_prefix(names):' });
     assert.strictEqual(findPackageUpdateSupport(old), '');
-    assert.match(checkPackageUpdateSupport(old), /1.0.27/);
+    assert.match(checkPackageUpdateSupport(old), /1.0.28/);
 });

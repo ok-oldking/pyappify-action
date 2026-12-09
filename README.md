@@ -201,7 +201,7 @@ When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged 
 With `package_update: true`, each profile also gets update packages. Installed archives then update by replacing files: no git, no pip, no package index on the user's machine. This also works for apps [packaged without a git repo](#packaging-without-a-git-repo). Add the client to the app's requirements:
 
 ```
-pyappify>=1.0.27
+pyappify>=1.0.28
 ```
 
 A copy of pyappify's source in the app folder (`working/pyappify`, as ok-script's `inline_ok_requirements` makes) works too.
@@ -211,7 +211,7 @@ For each profile, `pyappify_dist/` gets:
 | File | What it is |
 |---|---|
 | `my-app-win32-release-update.json` | The index: version, release notes and the full package, with its size and sha256. Its name has no version, so `releases/latest/download/...` always finds it. |
-| `my-app-win32-release-full-v1.2.0.zip` | The full package, laid out like the portable archive: `my-app.cmd` and `my-app-updater.cmd` at the root, and the app folder `data/apps/my-app` (`python`, `working`, `app.json` and `pyappify-package.json`). Unpacked, it runs like the archive; MirrorChyan hands it out as the app's download. Updates write only the files in `pyappify-package.json`, never the cmds or `app.json`. |
+| `my-app-win32-release-full-v1.2.0.zip` | The full package, laid out like the portable archive: a `my-app` folder with `my-app.cmd` and `my-app-updater.cmd`, and the app folder `data/apps/my-app` (`python`, `working`, `app.json` and `pyappify-package.json`). Unpacked, it runs like the archive; MirrorChyan hands it out as the app's download. Updates write only the files in `pyappify-package.json`, never the cmds or `app.json`. |
 
 Upload both to the release (the sample workflow's `files: pyappify_dist/*` does). Setup installers leave `pyappify-package.json` out: their installs keep updating through the launcher with git and pip, and only archives and unpacked full zips use the update packages.
 

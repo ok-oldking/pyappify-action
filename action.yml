@@ -59,7 +59,7 @@ inputs:
     default: true
 
   package_update:
-    description: Build update packages per profile, for updates without git and pip. pyappify_dist gets <name>-<platform>-<profile>-update.json (the index) and a full zip; upload both to the release. pyappify downloads just the changed files from the full zip with HTTP range requests (GitHub, MirrorChyan and most HTTP servers support them). The zip is laid out like the portable archive (cmds at the root, the app under data/apps/<name>). Archives then get a <name>-updater.cmd that applies them. Sources (GitHub releases by default, any HTTP folder, MirrorChyan) are set under update.sources in pyappify.yml. Needs pyappify 1.0.27 or newer in the app, in site-packages or inlined into the app folder.
+    description: Build update packages per profile, for updates without git and pip. pyappify_dist gets <name>-<platform>-<profile>-update.json (the index) and a full zip; upload both to the release. pyappify downloads just the changed files from the full zip with HTTP range requests (GitHub, MirrorChyan and most HTTP servers support them). The zip is laid out like the portable archive (a <name> folder with the cmds and the app under data/apps/<name>). Archives then get a <name>-updater.cmd that applies them. Sources (GitHub releases by default, any HTTP folder, MirrorChyan) are set under update.sources in pyappify.yml. Needs pyappify 1.0.28 or newer in the app, in site-packages or inlined into the app folder.
     required: false
     type: boolean
     default: false

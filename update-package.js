@@ -145,12 +145,15 @@ function describeFile(filePath) {
 async function buildUpdatePackages(archiver, { appDir, distDir, meta, notes, log, fullExtra = {} }) {
     const names = packageNames(meta.app, meta.platform, meta.profile);
     const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
-    const prefix = `data/apps/${meta.app}/`;
+    // In one top folder named after the app, like the portable archive.
+    const top = `${meta.app}/`;
+    const prefix = `${top}data/apps/${meta.app}/`;
     fs.writeFileSync(path.join(appDir, PACKAGE_FILE), metaJson);
     const written = [];
 
     const fullPath = path.join(distDir, names.full(meta.version));
-    await createUpdateZip(archiver, appDir, prefix, [...Object.keys(meta.files), PACKAGE_FILE], fullExtra, fullPath);
+    const extra = Object.fromEntries(Object.entries(fullExtra).map(([name, content]) => [top + name, content]));
+    await createUpdateZip(archiver, appDir, prefix, [...Object.keys(meta.files), PACKAGE_FILE], extra, fullPath);
     const full = describeFile(fullPath);
     written.push(fullPath);
     log(`Full update package ${full.file}: ${(full.size / 1024 ** 2).toFixed(1)} MB.`);
@@ -162,13 +165,14 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, notes, log
     return written;
 }
 
-// Where the app imports a pyappify that applies update packages laid out as data/apps/<name>
-// (1.0.27+): 'site-packages', 'working' (its source copied into the app, as ok-script's
-// inline_ok_requirements does) or ''.
+// Where the app imports a pyappify that applies update packages in a top folder
+// (<name>/data/apps/<name>, PACKAGE_LAYOUT 2, 1.0.28+): 'site-packages', 'working' (its source
+// copied into the app, as ok-script's inline_ok_requirements does) or ''.
 function findPackageUpdateSupport(appDir) {
     const supports = dir => {
         const file = path.join(dir, 'pyappify', 'package_apply.py');
-        return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('def app_prefix(');
+        const match = fs.existsSync(file) && /^PACKAGE_LAYOUT = (\d+)/m.exec(fs.readFileSync(file, 'utf8'));
+        return Boolean(match) && Number(match[1]) >= 2;
     };
     if (supports(path.join(appDir, 'python', 'Lib', 'site-packages'))) return 'site-packages';
     if (supports(path.join(appDir, 'working'))) return 'working';
@@ -179,7 +183,7 @@ function findPackageUpdateSupport(appDir) {
 function checkPackageUpdateSupport(appDir) {
     return findPackageUpdateSupport(appDir)
         ? ''
-        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.27 or newer)';
+        : 'neither the bundled Python nor the app folder has pyappify with update-package support (pyappify 1.0.28 or newer)';
 }
 
 module.exports = {
