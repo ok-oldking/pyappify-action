@@ -527,6 +527,9 @@ async function run() {
                 core.info(`Created ${packageFormat} package ${packagePath}`);
             }
             if (buildSetup) {
+                // Setup installs update through the launcher with git and pip. pyappify-package.json would
+                // make the app also offer package updates, which the launcher's versions do not follow.
+                fs.rmSync(path.join(appDataPath, 'pyappify-package.json'), { force: true });
                 if (fs.existsSync(generatedDataPath)) {
                     await io.mv(generatedDataPath, tauriDataPath);
                     core.info(`Moved data for profile ${profile.name} to ${tauriDataPath}`);
