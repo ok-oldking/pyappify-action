@@ -66,8 +66,26 @@ function getInstallerFileName(baseName, version) {
     return `${baseName}-${version.replace(/^v/, '')}.exe`;
 }
 
+// Tauri's bundler writes the bundle type into the main binary (the __TAURI_BUNDLE_TYPE_VAR_UNK
+// marker, for its updater plugin) while it builds each installer. That breaks a signature made
+// before bundling, as in build_exe_only + signing. Setting the marker to NSIS right after the
+// build makes the bundler (2.x) find nothing to patch: it only logs a warning and leaves the
+// signed exe as it is. Returns whether the marker was set.
+const BUNDLE_TYPE_UNSET = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_UNK');
+const BUNDLE_TYPE_NSIS = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_NSS');
+
+function presetNsisBundleType(exePath) {
+    const data = require('fs').readFileSync(exePath);
+    const index = data.indexOf(BUNDLE_TYPE_UNSET);
+    if (index < 0) return false;
+    BUNDLE_TYPE_NSIS.copy(data, index);
+    require('fs').writeFileSync(exePath, data);
+    return true;
+}
+
 module.exports = {
     getInstallerFileName,
+    presetNsisBundleType,
     getMainBinaryName,
     NSIS_DICT_SIZE_MB,
     prepareNsisTemplate,

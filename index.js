@@ -7,7 +7,7 @@ const yaml = require('js-yaml');
 const fs = require('fs');
 const path = require('path');
 const archiver = require('archiver');
-const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisTemplate, prepareTauriConfig } = require('./build-config');
+const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisTemplate, prepareTauriConfig, presetNsisBundleType } = require('./build-config');
 const { getSetupVersion, setupProfile, withPersistentCache } = require('./setup-profile');
 const { getKeepReleases, trimRepo } = require('./trim-repo');
 const { getExtraFiles, placeExtraFiles } = require('./extra-files');
@@ -304,6 +304,9 @@ async function run() {
             core.startGroup('Building application with Cargo');
             await exec.exec('pnpm', ['install'], { cwd: buildDir });
             await exec.exec('pnpm', ['tauri', 'build', '--no-bundle'], { cwd: buildDir });
+            if (fs.existsSync(exeSourcePath) && presetNsisBundleType(exeSourcePath)) {
+                core.info('Set the bundle type to NSIS in the exe, so bundling leaves a signed exe unchanged.');
+            }
             core.endGroup();
         }
 

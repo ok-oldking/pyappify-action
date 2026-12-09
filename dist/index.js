@@ -2,7 +2,7 @@ require('./sourcemap-register.js');/******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
 /***/ 7299:
-/***/ ((module) => {
+/***/ ((module, __unused_webpack_exports, __nccwpck_require__) => {
 
 function replaceExactStringValues(value, from, to) {
     if (typeof value === 'string') {
@@ -72,8 +72,26 @@ function getInstallerFileName(baseName, version) {
     return `${baseName}-${version.replace(/^v/, '')}.exe`;
 }
 
+// Tauri's bundler writes the bundle type into the main binary (the __TAURI_BUNDLE_TYPE_VAR_UNK
+// marker, for its updater plugin) while it builds each installer. That breaks a signature made
+// before bundling, as in build_exe_only + signing. Setting the marker to NSIS right after the
+// build makes the bundler (2.x) find nothing to patch: it only logs a warning and leaves the
+// signed exe as it is. Returns whether the marker was set.
+const BUNDLE_TYPE_UNSET = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_UNK');
+const BUNDLE_TYPE_NSIS = Buffer.from('__TAURI_BUNDLE_TYPE_VAR_NSS');
+
+function presetNsisBundleType(exePath) {
+    const data = (__nccwpck_require__(9896).readFileSync)(exePath);
+    const index = data.indexOf(BUNDLE_TYPE_UNSET);
+    if (index < 0) return false;
+    BUNDLE_TYPE_NSIS.copy(data, index);
+    (__nccwpck_require__(9896).writeFileSync)(exePath, data);
+    return true;
+}
+
 module.exports = {
     getInstallerFileName,
+    presetNsisBundleType,
     getMainBinaryName,
     NSIS_DICT_SIZE_MB,
     prepareNsisTemplate,
@@ -73440,7 +73458,7 @@ const yaml = __nccwpck_require__(4281);
 const fs = __nccwpck_require__(9896);
 const path = __nccwpck_require__(6928);
 const archiver = __nccwpck_require__(9392);
-const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisTemplate, prepareTauriConfig } = __nccwpck_require__(7299);
+const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisTemplate, prepareTauriConfig, presetNsisBundleType } = __nccwpck_require__(7299);
 const { getSetupVersion, setupProfile, withPersistentCache } = __nccwpck_require__(453);
 const { getKeepReleases, trimRepo } = __nccwpck_require__(9631);
 const { getExtraFiles, placeExtraFiles } = __nccwpck_require__(3008);
@@ -73737,6 +73755,9 @@ async function run() {
             core.startGroup('Building application with Cargo');
             await exec.exec('pnpm', ['install'], { cwd: buildDir });
             await exec.exec('pnpm', ['tauri', 'build', '--no-bundle'], { cwd: buildDir });
+            if (fs.existsSync(exeSourcePath) && presetNsisBundleType(exeSourcePath)) {
+                core.info('Set the bundle type to NSIS in the exe, so bundling leaves a signed exe unchanged.');
+            }
             core.endGroup();
         }
 
