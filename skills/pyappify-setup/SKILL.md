@@ -182,6 +182,8 @@ The same inputs drive the GitHub workflow (`with:` entries) and the local build
 | `build_exe_only` | `false` | Only build the launcher exe (output `exe-path`) so it can be code-signed, then run the action again with the signed exe. |
 
 Enable at least one of `build_setup`, `package_zip` or `package_update`.
+
+When `package_update` and `build_setup` are enabled with a portable-capable 2.x launcher and matching Python client, expect both the existing Git installer and a second installer suffixed `-http-update.exe` per profile. This installer and its full ZIP omit the Git repository, pip, ensurepip and Dulwich. Use the exact suffix for HTTP or MirrorChyan installer uploads. A broad setup wildcard can select both. Configure update sources per profile and keep the deployed ZIP clients' platform parameters unchanged.
 Only set inputs that differ from their defaults, plus `version`: pin it by
 default to the newest tag at https://github.com/ok-oldking/pyappify/tags if you
 can check it. Everything the action produces is in `pyappify_dist/`.

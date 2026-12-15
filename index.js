@@ -7,6 +7,7 @@ const yaml = require('js-yaml');
 const fs = require('fs');
 const path = require('path');
 const archiver = require('archiver');
+const { stageHttpApp, withHttpSetup } = require('./http-setup');
 const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisTemplate, prepareTauriConfig, presetNsisBundleType } = require('./build-config');
 const { getSetupVersion, setupProfile, withPersistentCache } = require('./setup-profile');
 const { getKeepReleases, trimRepo } = require('./trim-repo');
@@ -446,6 +447,13 @@ async function run() {
                 core.warning('This Python client cannot distinguish a portable EXE from an installed launcher. ' +
                     'Keeping CMD-only archives. Pin pyappify[standalone]==1.0.29b2 to enable the portable EXE.');
             }
+            const http = packageUpdate && portable && !!findPackageUpdateSupport(appDataPath);
+            const gitData = http ? path.join(distDir, '.git-setup-data') : generatedDataPath;
+            if (http) {
+                await io.mv(generatedDataPath, gitData);
+                stageHttpApp(path.join(gitData, 'apps', appName), appDataPath);
+            }
+            const commands = {};
             const portableLauncher = path.join(appDataPath, 'pyappify-launcher.exe');
             const portableMarker = path.join(appDataPath, 'pyappify-portable.json');
             if (portable && packageUpdate) {
@@ -478,7 +486,7 @@ async function run() {
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
                 if (mainScript) {
                     const runCmdName = `${appName}.cmd`;
-                    fullExtra[runCmdName] = buildRunCmd({
+                    commands[runCmdName] = buildRunCmd({
                         appName,
                         profileName: profile.name,
                         scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript),
@@ -487,7 +495,7 @@ async function run() {
                         usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
                     });
                     if (withPackageUpdater) {
-                        fullExtra[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
+                        commands[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
                             appName, profileName: profile.name, runCmdName, inlinedPyappify,
                         });
                     }
@@ -495,7 +503,7 @@ async function run() {
                 await buildUpdatePackages(archiver, {
                     appDir: appDataPath, distDir, meta,
                     notes: releaseNotes ? releaseNotes.notes : '',
-                    log: message => core.info(message), fullExtra,
+                    log: message => core.info(message), fullExtra: { ...fullExtra, ...commands },
                 });
                 core.endGroup();
             }
@@ -543,7 +551,7 @@ async function run() {
                 // Next to the app folder, so the move is a rename on the same drive (a temp dir on
                 // another drive fails with EXDEV), yet outside what the archive packs.
                 const stashedRepoPath = path.join(distDir, `.repo_stash_${appName}`);
-                const stashRepo = !withUpdater && fs.existsSync(bundledRepoPath);
+                const stashRepo = !http && !withUpdater && fs.existsSync(bundledRepoPath);
                 if (stashRepo) {
                     await removeIfExists(stashedRepoPath);
                     await io.mv(bundledRepoPath, stashedRepoPath);
@@ -561,30 +569,35 @@ async function run() {
                 core.info(`Created ${packageFormat} package ${packagePath}`);
             }
             if (buildSetup) {
+                const installerName = getInstallerFileName(`${appName}-${platform}-${profile.name}-setup`, appVersion);
+                const bundleProfile = async (name, config) => {
+                    await exec.exec('pnpm', ['tauri', 'bundle', ...(config ? ['--config', config] : [])], { cwd: buildDir });
+                    const nsisDir = path.join(buildDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
+                    const file = fs.readdirSync(nsisDir).find(f => f.endsWith('.exe'));
+                    if (!file) throw new Error(`Could not find the generated NSIS installer in ${nsisDir}`);
+                    await io.mv(path.join(nsisDir, file), path.join(distDir, name));
+                    core.info(`Created installer ${name}`);
+                };
+                if (http) {
+                    if (!commands[`${appName}.cmd`]) throw new Error(`main_script not set for profile ${profile.name}`);
+                    await io.mv(generatedDataPath, tauriDataPath);
+                    await withHttpSetup(path.join(buildDir, 'src-tauri'), appName, commands,
+                        config => bundleProfile(installerName.replace(/\.exe$/, '-http-update.exe'), config));
+                    await removeIfExists(tauriDataPath);
+                }
                 // Setup installs update through the launcher with git and pip. pyappify-package.json would
                 // make the app also offer package updates, which the launcher's versions do not follow.
                 fs.rmSync(path.join(appDataPath, 'pyappify-package.json'), { force: true });
                 if (portable && packageUpdate) fs.rmSync(portableLauncher, { force: true });
                 if (portable && packageZip && !packageUpdate) fs.rmSync(portableMarker, { force: true });
-                if (fs.existsSync(generatedDataPath)) {
-                    await io.mv(generatedDataPath, tauriDataPath);
+                if (fs.existsSync(gitData)) {
+                    await io.mv(gitData, tauriDataPath);
                     core.info(`Moved data for profile ${profile.name} to ${tauriDataPath}`);
                 }
 
-                await exec.exec('pnpm', ['tauri', 'bundle'], { cwd: buildDir });
-
-                const nsisDir = path.join(buildDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
-                const files = fs.readdirSync(nsisDir);
-                const nsisInstallerFile = files.find(f => f.endsWith('.exe'));
-                if (!nsisInstallerFile) {
-                    throw new Error(`Could not find the generated NSIS installer in ${nsisDir}`);
-                }
-                const sourceInstallerPath = path.join(nsisDir, nsisInstallerFile);
-
-                const newInstallerName = getInstallerFileName(`${appName}-${platform}-${profile.name}-setup`, appVersion);
-                const destInstallerPath = path.join(distDir, newInstallerName);
-                await io.mv(sourceInstallerPath, destInstallerPath);
-                core.info(`Created and moved installer to ${destInstallerPath}`);
+                await bundleProfile(installerName);
+            } else if (http) {
+                await removeIfExists(gitData);
             }
 
             for (const file of fs.readdirSync(appDistDir)) {

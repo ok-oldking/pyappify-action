@@ -25,6 +25,7 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, leg
         fs.writeFileSync(file, text);
     };
     const appJsons = [];
+    const bundles = [];
     const exec = async (command, args, options = {}) => {
         commands.push([command, ...args]);
         if (command === 'git' && args.includes('ls-files')) {
@@ -48,6 +49,11 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, leg
             }));
             write(path.join(app, 'repo', 'HEAD'));
             if (portable) {
+                for (const file of ['Lib/site-packages/pip/__init__.py', 'Lib/site-packages/pip-25.0.dist-info/METADATA',
+                    'Lib/ensurepip/_bundled/pip.whl', 'Scripts/pip3.12.exe', 'Lib/site-packages/dulwich/__init__.py',
+                    'Lib/site-packages/dulwich-1.2.dist-info/METADATA', 'Scripts/dulwich.exe', 'Lib/pipes.py']) {
+                    write(path.join(app, 'python', file));
+                }
                 const client = path.join(app, 'working', 'pyappify');
                 write(path.join(client, 'package_apply.py'), 'PACKAGE_LAYOUT = 2');
                 write(path.join(client, 'package_update.py'), legacyClient ? '' : 'PORTABLE_LAUNCHER_API = 1');
@@ -61,6 +67,13 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, leg
         const tauriAppJson = path.join(buildDir, 'src-tauri', 'data', 'apps', 'demo', 'app.json');
         if (args[0] === 'tauri' && args[1] === 'bundle' && fs.existsSync(tauriAppJson)) {
             appJsons.push(JSON.parse(fs.readFileSync(tauriAppJson, 'utf8')));
+            const app = path.dirname(tauriAppJson);
+            const files = fs.readdirSync(app, { recursive: true }).map(file => file.replaceAll('\\', '/'));
+            const config = args.includes('--config') ? JSON.parse(fs.readFileSync(args.at(-1))) : null;
+            if (config) {
+                for (const resource of config.bundle.resources) assert.ok(fs.existsSync(path.join(buildDir, 'src-tauri', resource)));
+            }
+            bundles.push({ config, files });
         }
         return 0;
     };
@@ -107,7 +120,7 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, leg
         // Zip entry names are stored uncompressed, so a byte search finds them.
         const archives = Object.fromEntries(files.filter(file => file.endsWith('.zip'))
             .map(file => [file, fs.readFileSync(path.join('pyappify_dist', file)).toString('latin1')]));
-        return { commands, failures, warnings, outputs, files, archives, appJsons };
+        return { commands, failures, warnings, outputs, files, archives, appJsons, bundles };
     } finally {
         process.chdir(previousDirectory);
         assert.ok(root.startsWith(path.join(os.tmpdir(), 'pyappify-action-')));
@@ -122,6 +135,43 @@ test('setup defaults to true and creates online and both profile installers', as
     assert.ok(result.files.includes('demo-win32-online-setup.exe'));
     assert.ok(result.files.includes('demo-win32-China-setup.exe'));
     assert.ok(result.files.includes('demo-win32-Global-setup.exe'));
+});
+
+test('HTTP setup and update ZIP share a pip-free payload, without changing the original installer', async () => {
+    const r = await runAction({ package_update: true, add_version_name: true }, true,
+        { portable: true, gitUrl: 'https://github.com/example/demo.git' });
+    assert.deepEqual(r.failures, []);
+    assert.equal(r.bundles.length, 4);
+    for (const [i, name] of ['China', 'Global'].entries()) {
+        const [http, git] = r.bundles.slice(i * 2);
+        const base = `demo-win32-${name}-setup-2.0.0-beta.1`;
+        assert.ok(r.files.includes(base + '.exe'));
+        assert.ok(r.files.includes(base + '-http-update.exe'));
+        assert.equal(http.config.productName, 'demo-http-update');
+        assert.equal(http.config.mainBinaryName, 'demo');
+        assert.deepEqual(http.config.bundle.resources, ['data', 'demo.cmd', 'demo-updater.cmd']);
+        const zip = r.archives[`demo-win32-${name}-full-v2.0.0-beta.1.zip`];
+        for (const file of ['pyappify-package.json', 'pyappify-launcher.exe', 'python/Lib/pipes.py']) {
+            assert.ok(http.files.includes(file));
+            assert.ok(zip.includes(file));
+        }
+        assert.ok(http.files.includes('pyappify-http-setup.json'));
+        assert.ok(!zip.includes('pyappify-http-setup.json'));
+        assert.ok(!git.files.some(file => file.startsWith('pyappify-')));
+        assert.equal(git.config, null);
+        for (const file of ['repo/HEAD', 'python/Lib/site-packages/pip', 'python/Lib/site-packages/pip-25.0.dist-info',
+            'python/Lib/ensurepip', 'python/Scripts/pip3.12.exe', 'python/Lib/site-packages/dulwich',
+            'python/Lib/site-packages/dulwich-1.2.dist-info', 'python/Scripts/dulwich.exe']) {
+            assert.ok(git.files.includes(file), file);
+            assert.ok(!http.files.includes(file), file);
+            assert.ok(!zip.includes(file), file);
+        }
+    }
+    const legacy = await runAction({ package_update: true }, true,
+        { portable: true, legacyClient: true, gitUrl: 'https://github.com/example/demo.git' });
+    assert.deepEqual(legacy.failures, []);
+    assert.equal(legacy.bundles.length, 2);
+    assert.ok(!legacy.files.some(name => name.endsWith('-http-update.exe')));
 });
 
 test('portable-capable builds ship the launcher and CMDs, keeping setup independent', async () => {

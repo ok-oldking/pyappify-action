@@ -24,7 +24,7 @@ inputs:
     default: false
 
   build_setup:
-    description: Build the online and per-profile setup executables. At least one of build_setup, package_zip or package_update must be true, except in build_exe_only mode.
+    description: Build the online and per-profile setup executables. With package_update and a compatible 2.x launcher and Python client, also build a separate -http-update.exe installer for each profile. At least one of build_setup, package_zip or package_update must be true, except in build_exe_only mode.
     required: false
     type: boolean
     default: true
@@ -47,7 +47,7 @@ inputs:
     default: '7z'
 
   strip_python:
-    description: Remove what a packaged app does not run from the bundled Python before packaging, to make installers and archives smaller. These are test suites in the standard library and site-packages (test or tests folders holding test_*.py files), idlelib and turtledemo. pip, setuptools, ensurepip and headers stay, so updates can still install packages. Set to false if the app imports a package's tests folder.
+    description: Strip tests, idlelib and turtledemo from the bundled Python. Set to false if the app imports a package's tests folder. Git installers retain pip. HTTP installers and their matching ZIPs omit pip, ensurepip and Dulwich independently of this option.
     required: false
     type: boolean
     default: true

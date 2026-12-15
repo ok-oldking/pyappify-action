@@ -176,6 +176,62 @@ module.exports = { getExtraFiles, placeExtraFiles };
 
 /***/ }),
 
+/***/ 30:
+/***/ ((module, __unused_webpack_exports, __nccwpck_require__) => {
+
+const fs = __nccwpck_require__(3024);
+const path = __nccwpck_require__(6760);
+
+// Keep the original builder output intact for the Git installer. Filter before
+// hashing so a later full or incremental ZIP cannot restore the update tools.
+function stageHttpApp(source, target) {
+    fs.cpSync(source, target, {
+        recursive: true,
+        filter(file) {
+            const rel = path.relative(source, file).replaceAll('\\', '/');
+            if (/^(repo|\.update|update-settings\.json)$/i.test(rel) || /(^|\/)\.git$/i.test(rel)) return false;
+            if (/^python\/Lib\/ensurepip$/i.test(rel)) return false;
+            if (/^python\/Lib\/site-packages\/(?:pip|dulwich)(?:-[\w.+-]+\.(?:dist|egg)-info)?$/i.test(rel)) return false;
+            if (/^python\/Scripts\/(?:pip[\d.]*|dulwich|git)(?:-script)?(?:\.exe|\.cmd|\.bat|\.py)?$/i.test(rel)) return false;
+            return true;
+        },
+    });
+}
+
+// NSIS uses the product name as its install directory and uninstall key.
+// Keep the launcher basename unchanged: that identifies data/apps/<name>.
+async function withHttpSetup(tauriDir, appName, commands, bundle) {
+    const appDir = path.join(tauriDir, 'data', 'apps', appName);
+    const config = {
+        productName: appName + '-http-update',
+        identifier: appName + '.http-update',
+        mainBinaryName: appName,
+        bundle: { resources: ['data', ...Object.keys(commands)] },
+    };
+    const created = [];
+    const write = (file, data) => {
+        fs.writeFileSync(file, data, { flag: 'wx' });
+        created.push(file);
+    };
+    try {
+        // Installer-only state must stay outside the update manifest and ZIP.
+        write(path.join(appDir, 'pyappify-http-setup.json'), '{}\n');
+        for (const [name, contents] of Object.entries(commands)) {
+            write(path.join(tauriDir, name), contents);
+        }
+        const file = path.resolve(tauriDir, 'pyappify-http.conf.json');
+        write(file, JSON.stringify(config));
+        await bundle(file);
+    } finally {
+        for (const file of created) fs.rmSync(file, { force: true });
+    }
+}
+
+module.exports = { stageHttpApp, withHttpSetup };
+
+
+/***/ }),
+
 /***/ 8977:
 /***/ ((module, __unused_webpack_exports, __nccwpck_require__) => {
 
@@ -73522,6 +73578,7 @@ const yaml = __nccwpck_require__(4281);
 const fs = __nccwpck_require__(9896);
 const path = __nccwpck_require__(6928);
 const archiver = __nccwpck_require__(9392);
+const { stageHttpApp, withHttpSetup } = __nccwpck_require__(30);
 const { NSIS_DICT_SIZE_MB, getInstallerFileName, getMainBinaryName, prepareNsisTemplate, prepareTauriConfig, presetNsisBundleType } = __nccwpck_require__(7299);
 const { getSetupVersion, setupProfile, withPersistentCache } = __nccwpck_require__(453);
 const { getKeepReleases, trimRepo } = __nccwpck_require__(9631);
@@ -73961,6 +74018,13 @@ async function run() {
                 core.warning('This Python client cannot distinguish a portable EXE from an installed launcher. ' +
                     'Keeping CMD-only archives. Pin pyappify[standalone]==1.0.29b2 to enable the portable EXE.');
             }
+            const http = packageUpdate && portable && !!findPackageUpdateSupport(appDataPath);
+            const gitData = http ? path.join(distDir, '.git-setup-data') : generatedDataPath;
+            if (http) {
+                await io.mv(generatedDataPath, gitData);
+                stageHttpApp(path.join(gitData, 'apps', appName), appDataPath);
+            }
+            const commands = {};
             const portableLauncher = path.join(appDataPath, 'pyappify-launcher.exe');
             const portableMarker = path.join(appDataPath, 'pyappify-portable.json');
             if (portable && packageUpdate) {
@@ -73993,7 +74057,7 @@ async function run() {
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
                 if (mainScript) {
                     const runCmdName = `${appName}.cmd`;
-                    fullExtra[runCmdName] = buildRunCmd({
+                    commands[runCmdName] = buildRunCmd({
                         appName,
                         profileName: profile.name,
                         scriptRelPath: resolveMainScript(generatedDataPath, appName, mainScript),
@@ -74002,7 +74066,7 @@ async function run() {
                         usePythonw: getProfileValue(config.profiles, profile, 'use_pythonw') === true,
                     });
                     if (withPackageUpdater) {
-                        fullExtra[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
+                        commands[getUpdaterCmdName(appName)] = buildPackageUpdaterCmd({
                             appName, profileName: profile.name, runCmdName, inlinedPyappify,
                         });
                     }
@@ -74010,7 +74074,7 @@ async function run() {
                 await buildUpdatePackages(archiver, {
                     appDir: appDataPath, distDir, meta,
                     notes: releaseNotes ? releaseNotes.notes : '',
-                    log: message => core.info(message), fullExtra,
+                    log: message => core.info(message), fullExtra: { ...fullExtra, ...commands },
                 });
                 core.endGroup();
             }
@@ -74058,7 +74122,7 @@ async function run() {
                 // Next to the app folder, so the move is a rename on the same drive (a temp dir on
                 // another drive fails with EXDEV), yet outside what the archive packs.
                 const stashedRepoPath = path.join(distDir, `.repo_stash_${appName}`);
-                const stashRepo = !withUpdater && fs.existsSync(bundledRepoPath);
+                const stashRepo = !http && !withUpdater && fs.existsSync(bundledRepoPath);
                 if (stashRepo) {
                     await removeIfExists(stashedRepoPath);
                     await io.mv(bundledRepoPath, stashedRepoPath);
@@ -74076,30 +74140,35 @@ async function run() {
                 core.info(`Created ${packageFormat} package ${packagePath}`);
             }
             if (buildSetup) {
+                const installerName = getInstallerFileName(`${appName}-${platform}-${profile.name}-setup`, appVersion);
+                const bundleProfile = async (name, config) => {
+                    await exec.exec('pnpm', ['tauri', 'bundle', ...(config ? ['--config', config] : [])], { cwd: buildDir });
+                    const nsisDir = path.join(buildDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
+                    const file = fs.readdirSync(nsisDir).find(f => f.endsWith('.exe'));
+                    if (!file) throw new Error(`Could not find the generated NSIS installer in ${nsisDir}`);
+                    await io.mv(path.join(nsisDir, file), path.join(distDir, name));
+                    core.info(`Created installer ${name}`);
+                };
+                if (http) {
+                    if (!commands[`${appName}.cmd`]) throw new Error(`main_script not set for profile ${profile.name}`);
+                    await io.mv(generatedDataPath, tauriDataPath);
+                    await withHttpSetup(path.join(buildDir, 'src-tauri'), appName, commands,
+                        config => bundleProfile(installerName.replace(/\.exe$/, '-http-update.exe'), config));
+                    await removeIfExists(tauriDataPath);
+                }
                 // Setup installs update through the launcher with git and pip. pyappify-package.json would
                 // make the app also offer package updates, which the launcher's versions do not follow.
                 fs.rmSync(path.join(appDataPath, 'pyappify-package.json'), { force: true });
                 if (portable && packageUpdate) fs.rmSync(portableLauncher, { force: true });
                 if (portable && packageZip && !packageUpdate) fs.rmSync(portableMarker, { force: true });
-                if (fs.existsSync(generatedDataPath)) {
-                    await io.mv(generatedDataPath, tauriDataPath);
+                if (fs.existsSync(gitData)) {
+                    await io.mv(gitData, tauriDataPath);
                     core.info(`Moved data for profile ${profile.name} to ${tauriDataPath}`);
                 }
 
-                await exec.exec('pnpm', ['tauri', 'bundle'], { cwd: buildDir });
-
-                const nsisDir = path.join(buildDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
-                const files = fs.readdirSync(nsisDir);
-                const nsisInstallerFile = files.find(f => f.endsWith('.exe'));
-                if (!nsisInstallerFile) {
-                    throw new Error(`Could not find the generated NSIS installer in ${nsisDir}`);
-                }
-                const sourceInstallerPath = path.join(nsisDir, nsisInstallerFile);
-
-                const newInstallerName = getInstallerFileName(`${appName}-${platform}-${profile.name}-setup`, appVersion);
-                const destInstallerPath = path.join(distDir, newInstallerName);
-                await io.mv(sourceInstallerPath, destInstallerPath);
-                core.info(`Created and moved installer to ${destInstallerPath}`);
+                await bundleProfile(installerName);
+            } else if (http) {
+                await removeIfExists(gitData);
             }
 
             for (const file of fs.readdirSync(appDistDir)) {

@@ -212,6 +212,15 @@ When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged 
 
 ### Update packages (without git and pip)
 
+With `build_setup: true`, `package_update: true`, a portable-capable Windows launcher (e.g. `v2.0.0-beta.2`) and the matching Python client (e.g. `pyappify==1.0.29b2`), each profile gets two offline installers.
+
+| Example with versioned names | Updates |
+|---|---|
+| `my-app-win32-release-setup-1.2.0.exe` | Original Git and pip installer |
+| `my-app-win32-release-setup-1.2.0-http-update.exe` | Same package manifest and runtime as the full ZIP, with a separate Windows installation directory and uninstall entry |
+
+The HTTP installer and its update ZIP omit the Git repository, Dulwich, pip and ensurepip. The EXE launches Python directly. Configure GitHub, HTTP or MirrorChyan in the profile's `update.sources`. To publish on MirrorChyan, match only `*-http-update.exe` for web downloads and `*-full-*.zip` for updates. An older `*-setup-*.exe` wildcard can match both installers. Keep each client's existing platform mapping. The installer adds `pyappify-http-setup.json` beside `app.json` so an app can leave shortcuts to setup. Old launchers or clients without portable EXE support keep their original installer layout.
+
 With `package_update: true`, each profile also gets update packages. Installed archives then update by replacing files: no git, no pip, no package index on the user's machine. This also works for apps [packaged without a git repo](#packaging-without-a-git-repo). Add the client to the app's requirements:
 
 ```
