@@ -186,7 +186,9 @@ Zip archives store model weights (`.pth`, `.pt`, `.bin`, `.safetensors`, `.onnx`
 
 ### Portable updates
 
-Portable archives have no launcher, so updates use the update window from the [`pyappify` Python package](https://pypi.org/project/pyappify/). Add it to your app's requirements:
+With `version: v2.0.0-beta.1`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29b1` for this beta so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. Existing EXEs are preserved.
+
+The default stable and pinned 1.x builds keep their CMD-only layout. Portable updates use the update window from the [`pyappify` Python package](https://pypi.org/project/pyappify/). For 1.x, add it to your app's requirements:
 
 ```
 pyappify[standalone]>=1.0.20

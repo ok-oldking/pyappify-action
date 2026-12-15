@@ -14,7 +14,7 @@ inputs:
     default: true
 
   version:
-    description: The tag version of pyappify to use. Defaults to the latest tag. Strongly recommended to set to ensure consistancy.
+    description: PyAppify release tag. Defaults to the latest stable tag. Pin v2.0.0-beta.1 and Python client 1.0.29b1 to include a direct launcher in portable packages.
     required: false
   
   build_exe_only:
@@ -36,7 +36,7 @@ inputs:
     default: false
 
   package_zip:
-    description: if enabled, will also create a zip package per profile (root folder is the app name) containing the prepared python env and app, without the tauri exe or installer, plus a <app name>.cmd that runs the python script directly
+    description: Create one portable archive per profile with Python, the app and a run CMD. The 2.x launcher beta also includes the app EXE.
     required: false
     type: boolean
     default: false

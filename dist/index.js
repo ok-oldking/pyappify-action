@@ -62569,11 +62569,14 @@ function createZipPackage(archiver, dataDir, cmdFiles, zipFilePath, appName) {
 // Packs <parentDir>/<appName>/data and the cmdFiles into a solid LZMA2 7z,
 // keeping <appName> as the root folder (7z stores the relative paths as given).
 async function create7zPackage(exec, sevenZip, parentDir, appName, cmdFiles, archivePath) {
-    const cmdPaths = cmdFiles.map(({ name, content }) => {
+    const cmdPaths = [];
+    for (const { name, content } of cmdFiles) {
         const cmdPath = path.join(parentDir, appName, name);
+        // The signed EXE already exists and is reused across profiles.
+        if (name === appName + '.exe') continue;
         fs.writeFileSync(cmdPath, content);
-        return cmdPath;
-    });
+        cmdPaths.push(cmdPath);
+    }
     try {
         // exec parses its first argument as a command line: quote a path with spaces
         // (C:\Program Files\7-Zip\7z.exe) so it stays one executable.
@@ -73705,7 +73708,7 @@ async function run() {
             } else {
                 core.info('Checking out the latest tag.');
                 let latestTag = '';
-                await exec.exec('git', ['describe', '--tags', '--abbrev=0'], {
+                await exec.exec('git', ['describe', '--tags', '--abbrev=0', '--exclude=*-*'], {
                     cwd: buildDir,
                     listeners: { stdout: (data) => (latestTag += data.toString()) },
                 });
@@ -73778,6 +73781,14 @@ async function run() {
 
         if (platform !== 'win32') fs.chmodSync(exeDestPath, '755');
 
+        // The second invocation of a signing build reuses the checkout and EXE.
+        // Keep 1.x builds on their original setup and archive paths.
+        const portable = platform === 'win32' && fs.existsSync(path.join(buildDir, 'src-tauri', 'src', 'portable.rs'));
+        const builder = path.join(buildDir, 'src-tauri', 'target', 'release', 'pyappify-builder.exe');
+        if (portable && !fs.existsSync(builder)) {
+            await exec.exec('cargo', ['build', '--release', '-p', 'pyappify-builder'], { cwd: path.join(buildDir, 'src-tauri') });
+        }
+
         // File names carry the version without the tag's name prefix and v (release-v1.2.0 -> 1.2.0).
         const appVersion = addVersionName ? changelogVersion(setupVersion || await getAppVersion()) : '';
         if (appVersion) core.info(`Adding version ${appVersion} to installer names`);
@@ -73827,10 +73838,11 @@ async function run() {
             // The launcher reads a pyappify.yml next to its exe before its embedded one.
             const setupConfigPath = path.join(appDistDir, configFile);
             if (localSource) fs.writeFileSync(setupConfigPath, yaml.dump(buildLocalSetupConfig(config, snapshotDir)));
+            else if (portable) fs.copyFileSync(configFile, setupConfigPath);
             try {
                 // pip's downloads stay in the build folder, which local runs reuse.
                 await withPersistentCache(path.join(buildDir, 'cache'), appDistDir, () =>
-                    setupProfile(exec.exec, exeDestPath, profile.name, appName, appDistDir, setupVersion));
+                    setupProfile(exec.exec, portable ? builder : exeDestPath, profile.name, appName, appDistDir, setupVersion));
             } finally {
                 fs.rmSync(setupConfigPath, { force: true });
             }
@@ -73877,6 +73889,15 @@ async function run() {
                 await trimRepo(exec.exec, bundledRepoPath, keepReleases, message => core.info(message));
             }
             const appDataPath = path.join(generatedDataPath, 'apps', appName);
+            const portableLauncher = path.join(appDataPath, 'pyappify-launcher.exe');
+            const portableMarker = path.join(appDataPath, 'pyappify-portable.json');
+            if (portable && packageUpdate) {
+                // Older updaters only write under data/apps/<name>. Include a
+                // verified copy so a CMD-only install can acquire the root EXE.
+                fs.copyFileSync(exeDestPath, portableLauncher);
+            } else if (portable && packageZip) {
+                fs.writeFileSync(portableMarker, '{}\n');
+            }
             let withPackageUpdater = false;
             let inlinedPyappify = false;
             if (packageUpdate && fs.existsSync(appDataPath)) {
@@ -73894,6 +73915,7 @@ async function run() {
                 // MirrorChyan and other download pages hand out the full package as the app: it is
                 // laid out like the archive, with its cmds and app.json, which updates leave alone.
                 const fullExtra = {};
+                if (portable) fullExtra[appBinaryName] = fs.readFileSync(exeDestPath);
                 const appJsonPath = path.join(appDataPath, 'app.json');
                 if (fs.existsSync(appJsonPath)) fullExtra[`data/apps/${appName}/app.json`] = fs.readFileSync(appJsonPath);
                 const mainScript = getProfileValue(config.profiles, profile, 'main_script');
@@ -73951,6 +73973,7 @@ async function run() {
                         content: buildPackageUpdaterCmd({ appName, profileName: profile.name, runCmdName, inlinedPyappify }),
                     });
                 }
+                if (portable) cmdFiles.push({ name: appBinaryName, content: fs.readFileSync(exeDestPath) });
                 if (withUpdater) {
                     cmdFiles.push({
                         name: getUpdaterCmdName(appName),
@@ -73984,6 +74007,8 @@ async function run() {
                 // Setup installs update through the launcher with git and pip. pyappify-package.json would
                 // make the app also offer package updates, which the launcher's versions do not follow.
                 fs.rmSync(path.join(appDataPath, 'pyappify-package.json'), { force: true });
+                if (portable && packageUpdate) fs.rmSync(portableLauncher, { force: true });
+                if (portable && packageZip && !packageUpdate) fs.rmSync(portableMarker, { force: true });
                 if (fs.existsSync(generatedDataPath)) {
                     await io.mv(generatedDataPath, tauriDataPath);
                     core.info(`Moved data for profile ${profile.name} to ${tauriDataPath}`);

@@ -295,11 +295,14 @@ function createZipPackage(archiver, dataDir, cmdFiles, zipFilePath, appName) {
 // Packs <parentDir>/<appName>/data and the cmdFiles into a solid LZMA2 7z,
 // keeping <appName> as the root folder (7z stores the relative paths as given).
 async function create7zPackage(exec, sevenZip, parentDir, appName, cmdFiles, archivePath) {
-    const cmdPaths = cmdFiles.map(({ name, content }) => {
+    const cmdPaths = [];
+    for (const { name, content } of cmdFiles) {
         const cmdPath = path.join(parentDir, appName, name);
+        // The signed EXE already exists and is reused across profiles.
+        if (name === appName + '.exe') continue;
         fs.writeFileSync(cmdPath, content);
-        return cmdPath;
-    });
+        cmdPaths.push(cmdPath);
+    }
     try {
         // exec parses its first argument as a command line: quote a path with spaces
         // (C:\Program Files\7-Zip\7z.exe) so it stays one executable.

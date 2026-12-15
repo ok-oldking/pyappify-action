@@ -11,7 +11,7 @@ const defaults = Object.fromEntries(Object.entries(
     yaml.load(fs.readFileSync(path.join(__dirname, 'action.yml'), 'utf8')).inputs,
 ).map(([name, input]) => [name, String(input.default ?? '')]));
 
-async function runAction(inputs = {}, cached = true, { updaterReady = false, gitUrl = 'https://example.com/demo.git' } = {}) {
+async function runAction(inputs = {}, cached = true, { updaterReady = false, portable = false, gitUrl = 'https://example.com/demo.git' } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pyappify-action-'));
     const previousDirectory = process.cwd();
     const buildDir = path.join(root, 'runner', 'p');
@@ -38,7 +38,7 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, git
             write(executable);
         } else if (args[0] === 'tauri' && args[1] === 'bundle') {
             write(path.join(buildDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis', 'setup.exe'));
-        } else if (command.endsWith('demo.exe')) {
+        } else if (command.endsWith('demo.exe') || command.endsWith('pyappify-builder.exe')) {
             const app = path.join('pyappify_dist', 'demo', 'data', 'apps', 'demo');
             write(path.join(app, 'working', 'main.py'));
             const setupConfig = path.join('pyappify_dist', 'demo', 'pyappify.yml');
@@ -90,6 +90,7 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, git
             profiles: [{ name: 'China', main_script: 'main.py', ...(gitUrl && { git_url: gitUrl }) }, { name: 'Global' }],
         }));
         if (cached) write(executable, 'signed binary');
+        if (portable) write(path.join(buildDir, 'src-tauri', 'src', 'portable.rs'));
         await vm.runInNewContext(source, {
             require: name => mocks[name] || require(name),
             process: { platform: 'win32', env: {
@@ -116,6 +117,25 @@ test('setup defaults to true and creates online and both profile installers', as
     assert.ok(result.files.includes('demo-win32-online-setup.exe'));
     assert.ok(result.files.includes('demo-win32-China-setup.exe'));
     assert.ok(result.files.includes('demo-win32-Global-setup.exe'));
+});
+
+test('portable-capable builds ship the launcher and CMDs, keeping setup independent', async () => {
+    const result = await runAction({ version: 'v2.0.0-beta.1', package_zip: true, package_update: true },
+        true, { portable: true, gitUrl: 'https://github.com/example/demo.git' });
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.commands.filter(([cmd]) => cmd.endsWith('pyappify-builder.exe')).length, 2);
+    assert.equal(Object.keys(result.archives).length, 4);
+    for (const zip of Object.values(result.archives)) {
+        assert.ok(zip.includes('demo/demo.exe'));
+        assert.ok(zip.includes('demo/demo.cmd'));
+        assert.ok(zip.includes('demo/data/apps/demo/pyappify-launcher.exe'));
+        assert.ok(!zip.includes('pyappify-builder.exe'));
+    }
+    const plain = await runAction({ package_zip: true }, true, { portable: true });
+    assert.deepEqual(plain.failures, []);
+    assert.ok(plain.archives['demo-win32-Global.zip'].includes('demo/data/apps/demo/pyappify-portable.json'));
+    const legacy = await runAction({ package_zip: true });
+    assert.ok(!legacy.archives['demo-win32-Global.zip'].includes('demo/demo.exe'));
 });
 
 test('archive-only builds prepare every profile without bundling installers', async () => {
