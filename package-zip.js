@@ -12,6 +12,14 @@ const PYTHON_ENVS_TO_CLEAR = [
     'CONDA_DEFAULT_ENV',
 ];
 
+const CLEAR_LAUNCHER = [
+    'PYAPPIFY_EXECUTABLE', 'PYAPPIFY_VERSION', 'PYAPPIFY_PID', 'PYAPPIFY_PACKAGE_DIR',
+    'PYAPPIFY_APP_JSON_PATH', 'PYAPPIFY_UPGRADEABLE', 'PYAPPIFY_PACKAGE_ROOT',
+    'PYAPPIFY_RUN_CMD', 'PYAPPIFY_APP_NAME', 'PYAPPIFY_PYTHON_TEST',
+].map(name => 'set "' + name + '="');
+const CLEAR_UPDATE = ['PYAPPIFY_APP_VERSION', 'PYAPPIFY_APP_STARTING_VERSION', 'PYAPPIFY_UPDATE_NOTE']
+    .map(name => 'set "' + name + '="');
+
 function getProfileValue(profiles, profile, key) {
     if (profile[key] !== undefined && profile[key] !== null && profile[key] !== '') return profile[key];
     const first = profiles[0] || {};
@@ -150,6 +158,15 @@ function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersi
             ')',
         );
     }
+    lines.push(...CLEAR_LAUNCHER);
+    if (!appVersion) {
+        // Only a package updater relaunching this installation can pass restart state.
+        lines.push('if /i not "%PYAPPIFY_RESTART_DIR%"=="' + appBase + '" (',
+            ...CLEAR_UPDATE.map(line => '    ' + line), ')');
+    } else {
+        lines.push(...CLEAR_UPDATE);
+    }
+    lines.push('set "PYAPPIFY_RESTART_DIR="');
     lines.push(...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`));
     if (pythonPath) lines.push(`set "PYTHONPATH=${pythonPath}"`);
     if (appVersion) {
@@ -212,10 +229,9 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
         'chcp 65001 >nul',
         'setlocal',
         ...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`),
-        'set "PYAPPIFY_APP_VERSION="',
-        'set "PYAPPIFY_APP_STARTING_VERSION="',
-        'set "PYAPPIFY_VERSION="',
-        'set "PYAPPIFY_EXECUTABLE="',
+        ...CLEAR_LAUNCHER,
+        ...CLEAR_UPDATE,
+        `set "PYAPPIFY_RESTART_DIR=${appBase}"`,
         'set "PYAPPIFY_PACKAGE_ROOT=%~dp0"',
         `set "PYAPPIFY_APP_NAME=${appName}"`,
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
@@ -240,17 +256,16 @@ function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyapp
         'chcp 65001 >nul',
         'setlocal',
         ...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`),
-        'set "PYAPPIFY_APP_VERSION="',
-        'set "PYAPPIFY_APP_STARTING_VERSION="',
-        'set "PYAPPIFY_VERSION="',
-        'set "PYAPPIFY_EXECUTABLE="',
+        ...CLEAR_LAUNCHER,
+        ...CLEAR_UPDATE,
+        `set "PYAPPIFY_RESTART_DIR=${appBase}"`,
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
         'set "PYTHONIOENCODING=utf-8"',
         'set "PYTHONNOUSERSITE=1"',
         ...(inlinedPyappify ? [`set "PYTHONPATH=${appBase}\\working"`] : []),
         // Never start inside working: the update replaces its files.
         `cd /d "${appBase}"`,
-        `"${appBase}\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0${runCmdName}" %*`,
+        `"${appBase}\\python\\python.exe" -c "from pyappify.package_update import main; raise SystemExit(main())" --run-cmd "%~dp0${runCmdName}" %*`,
         'if errorlevel 1 pause',
         'exit /b %ERRORLEVEL%',
     ];

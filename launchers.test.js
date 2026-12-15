@@ -84,3 +84,42 @@ test('normalizeLaunchers rewrites launchers and the RECORD lines hashing them', 
     assert.strictEqual(normalizeLaunchers(path.join(root, 'missing')), 0);
     fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('script paths, hashes and sizes stay identical across staging roots', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'python with spaces '));
+    try {
+        const outputs = [];
+        for (const dir of ['one', 'other build']) {
+            const root = path.join(base, dir);
+            const scripts = path.join(root, 'Scripts');
+            const info = path.join(root, 'Lib', 'site-packages', 'example.dist-info');
+            fs.mkdirSync(scripts, { recursive: true });
+            fs.mkdirSync(info, { recursive: true });
+            const files = ['cli.exe', 'gui.exe', 'dul-upload-pack'];
+            for (const file of files) {
+                const exe = file === 'gui.exe' ? 'pythonw.exe' : 'python.exe';
+                const line = Buffer.from('#!"D:\\' + dir + '\\python\\' + exe + '"\n');
+                const binary = launcher(1, 2);
+                const data = file.endsWith('.exe') ? Buffer.concat([
+                    Buffer.from('<launcher_dir>\\', 'utf16le'), line, binary.subarray(binary.indexOf('PK')),
+                ]) : Buffer.concat([line, Buffer.from('print(1)')]);
+                fs.writeFileSync(path.join(scripts, file), data);
+            }
+            const record = path.join(info, 'RECORD');
+            fs.writeFileSync(record, files.map(f => '../../Scripts/' + f + ',sha256=abc,1').join('\n'));
+            assert.equal(normalizeLaunchers(root), 3);
+            assert.equal(normalizeLaunchers(root), 0);
+            const lines = fs.readFileSync(record, 'utf8');
+            for (const f of files) {
+                const data = fs.readFileSync(path.join(scripts, f));
+                assert.ok(lines.includes('../../Scripts/' + f + ',' + hash(data) + ',' + data.length));
+                assert.ok(!data.includes('D:\\'));
+                if (f.endsWith('.exe')) assert.ok(data.includes('<launcher_dir>\\..\\' + (f === 'gui.exe' ? 'pythonw.exe' : 'python.exe')));
+            }
+            outputs.push(lines);
+        }
+        assert.equal(outputs[0], outputs[1]);
+    } finally {
+        fs.rmSync(base, { recursive: true, force: true });
+    }
+});

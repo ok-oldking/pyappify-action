@@ -11,7 +11,7 @@ const defaults = Object.fromEntries(Object.entries(
     yaml.load(fs.readFileSync(path.join(__dirname, 'action.yml'), 'utf8')).inputs,
 ).map(([name, input]) => [name, String(input.default ?? '')]));
 
-async function runAction(inputs = {}, cached = true, { updaterReady = false, portable = false, gitUrl = 'https://example.com/demo.git' } = {}) {
+async function runAction(inputs = {}, cached = true, { updaterReady = false, legacyClient = false, portable = false, gitUrl = 'https://example.com/demo.git' } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pyappify-action-'));
     const previousDirectory = process.cwd();
     const buildDir = path.join(root, 'runner', 'p');
@@ -47,6 +47,11 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, por
                 installed: true, current_version: 'v2.0.0-beta.1', profiles: [{ name: 'China', git_url: gitUrl }],
             }));
             write(path.join(app, 'repo', 'HEAD'));
+            if (portable) {
+                const client = path.join(app, 'working', 'pyappify');
+                write(path.join(client, 'package_apply.py'), 'PACKAGE_LAYOUT = 2');
+                write(path.join(client, 'package_update.py'), legacyClient ? '' : 'PORTABLE_LAUNCHER_API = 1');
+            }
             if (updaterReady) {
                 const site = path.join(app, 'python', 'Lib', 'site-packages');
                 write(path.join(site, 'pyappify', 'updater_ui.py'));
@@ -90,7 +95,7 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, por
             profiles: [{ name: 'China', main_script: 'main.py', ...(gitUrl && { git_url: gitUrl }) }, { name: 'Global' }],
         }));
         if (cached) write(executable, 'signed binary');
-        if (portable) write(path.join(buildDir, 'src-tauri', 'src', 'portable.rs'));
+        if (portable) write(path.join(buildDir, 'src-tauri', 'pyappify-capabilities.json'), JSON.stringify({ profileBuilder: 1, portableLauncher: 1 }));
         await vm.runInNewContext(source, {
             require: name => mocks[name] || require(name),
             process: { platform: 'win32', env: {
@@ -157,7 +162,7 @@ test('setup and archives can both be enabled', async () => {
 
 test('rejects disabling both outputs before running any build commands', async () => {
     const result = await runAction({ build_setup: false, package_zip: false });
-    assert.deepEqual(result.failures, ['At least one of build_setup or package_zip must be true.']);
+    assert.deepEqual(result.failures, ['At least one of build_setup, package_zip or package_update must be true.']);
     assert.equal(result.commands.length, 0);
 });
 
@@ -248,4 +253,21 @@ test('archives keep the git repo only for their updater', async () => {
     assert.deepEqual(withoutUpdater.failures, []);
     assert.ok(withoutUpdater.archives['demo-win32-China.zip'].includes('apps/demo/working/'));
     assert.ok(!withoutUpdater.archives['demo-win32-China.zip'].includes('apps/demo/repo/'));
+});
+
+test('package_update alone emits just the full ZIP and index per profile', async () => {
+    for (const legacyClient of [true, false]) {
+        const r = await runAction({ build_setup: false, package_update: true }, true,
+            { portable: true, legacyClient, gitUrl: 'https://github.com/example/demo.git' });
+        assert.deepEqual(r.failures, []);
+        assert.equal(r.files.length, 4);
+        assert.equal(r.files.filter(f => f.endsWith('-update.json')).length, 2);
+        assert.equal(Object.keys(r.archives).length, 2);
+        assert.equal(r.warnings.some(w => w.includes('CMD-only')), legacyClient);
+        for (const zip of Object.values(r.archives)) {
+            assert.ok(zip.includes('demo/demo.cmd'));
+            assert.equal(zip.includes('demo/demo.exe'), !legacyClient);
+            assert.equal(zip.includes('pyappify-launcher.exe'), !legacyClient);
+        }
+    }
 });

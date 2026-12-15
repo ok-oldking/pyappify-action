@@ -14,7 +14,7 @@ inputs:
     default: true
 
   version:
-    description: PyAppify release tag. Defaults to the latest stable tag. Pin v2.0.0-beta.1 and Python client 1.0.29b1 to include a direct launcher in portable packages.
+    description: PyAppify release tag. Defaults to the latest stable tag. Pin v2.0.0-beta.2 and Python client 1.0.29b2 to include a direct launcher in portable packages.
     required: false
   
   build_exe_only:
@@ -24,7 +24,7 @@ inputs:
     default: false
 
   build_setup:
-    description: Build the online and per-profile setup executables. At least one of build_setup or package_zip must be true, except in build_exe_only mode.
+    description: Build the online and per-profile setup executables. At least one of build_setup, package_zip or package_update must be true, except in build_exe_only mode.
     required: false
     type: boolean
     default: true

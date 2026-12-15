@@ -208,10 +208,18 @@ test('buildPackageUpdaterCmd runs the package updater and restarts through the r
     const { buildPackageUpdaterCmd } = require('./package-zip');
     const cmd = buildPackageUpdaterCmd({ appName: 'my-app', profileName: 'release', runCmdName: 'my-app.cmd' });
     assert.ok(cmd.includes('cd /d "%~dp0data\\apps\\my-app"\r\n'));
-    assert.ok(cmd.includes('"%~dp0data\\apps\\my-app\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0my-app.cmd" %*\r\n'));
+    assert.ok(cmd.includes('"%~dp0data\\apps\\my-app\\python\\python.exe" -c "from pyappify.package_update import main; raise SystemExit(main())" --run-cmd "%~dp0my-app.cmd" %*\r\n'));
     assert.ok(cmd.includes('set "PYAPPIFY_APP_PROFILE=release"'));
     assert.ok(cmd.endsWith('exit /b %ERRORLEVEL%\r\n'));
     assert.ok(!cmd.includes('PYTHONPATH=%'));
     const inlined = buildPackageUpdaterCmd({ appName: 'my-app', profileName: 'release', runCmdName: 'my-app.cmd', inlinedPyappify: true });
     assert.ok(inlined.includes('set "PYTHONPATH=%~dp0data\\apps\\my-app\\working"\r\n'));
+});
+
+test('portable CMD clears parent state and scopes restart variables to the app', () => {
+    const cmd = buildRunCmd({ appName: 'app', profileName: 'Global', scriptRelPath: 'main.py' });
+    for (const key of ['VERSION', 'EXECUTABLE', 'PACKAGE_DIR', 'PID', 'UPDATE_NOTE', 'RESTART_DIR']) {
+        assert.ok(cmd.includes('set "PYAPPIFY_' + key + '="'));
+    }
+    assert.ok(cmd.includes('if /i not "%PYAPPIFY_RESTART_DIR%"=="%~dp0data\\apps\\app" ('));
 });

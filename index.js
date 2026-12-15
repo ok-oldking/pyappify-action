@@ -21,6 +21,7 @@ const {
     checkPackageUpdateSupport,
     createPackageMeta,
     findPackageUpdateSupport,
+    supportsPortableLauncher,
     getUpdateConfig,
     githubRepository,
 } = require('./update-package');
@@ -206,8 +207,8 @@ async function run() {
         const useGitUrl = core.getBooleanInput('use_git_url');
         const stripPythonInput = core.getBooleanInput('strip_python');
         const packageUpdate = core.getBooleanInput('package_update');
-        if (!buildExeOnly && !buildSetup && !packageZip) {
-            throw new Error('At least one of build_setup or package_zip must be true.');
+        if (!buildExeOnly && !buildSetup && !packageZip && !packageUpdate) {
+            throw new Error('At least one of build_setup, package_zip or package_update must be true.');
         }
         const sevenZip = !buildExeOnly && packageZip && packageFormat === '7z' ? await find7z() : null;
         const setupVersion = getSetupVersion(core.getInput('app_version'));
@@ -329,9 +330,13 @@ async function run() {
 
         // The second invocation of a signing build reuses the checkout and EXE.
         // Keep 1.x builds on their original setup and archive paths.
-        const portable = platform === 'win32' && fs.existsSync(path.join(buildDir, 'src-tauri', 'src', 'portable.rs'));
+        const capsPath = path.join(buildDir, 'src-tauri', 'pyappify-capabilities.json');
+        const caps = fs.existsSync(capsPath) ? JSON.parse(fs.readFileSync(capsPath, 'utf8')) : {};
+        const beta1 = pyappifyVersion === 'v2.0.0-beta.1';
+        const useBuilder = platform === 'win32' && (caps.profileBuilder === 1 || beta1);
+        const canLaunch = platform === 'win32' && (caps.portableLauncher === 1 || beta1);
         const builder = path.join(buildDir, 'src-tauri', 'target', 'release', 'pyappify-builder.exe');
-        if (portable && !fs.existsSync(builder)) {
+        if (useBuilder && !fs.existsSync(builder)) {
             await exec.exec('cargo', ['build', '--release', '-p', 'pyappify-builder'], { cwd: path.join(buildDir, 'src-tauri') });
         }
 
@@ -384,11 +389,11 @@ async function run() {
             // The launcher reads a pyappify.yml next to its exe before its embedded one.
             const setupConfigPath = path.join(appDistDir, configFile);
             if (localSource) fs.writeFileSync(setupConfigPath, yaml.dump(buildLocalSetupConfig(config, snapshotDir)));
-            else if (portable) fs.copyFileSync(configFile, setupConfigPath);
+            else if (useBuilder) fs.copyFileSync(configFile, setupConfigPath);
             try {
                 // pip's downloads stay in the build folder, which local runs reuse.
                 await withPersistentCache(path.join(buildDir, 'cache'), appDistDir, () =>
-                    setupProfile(exec.exec, portable ? builder : exeDestPath, profile.name, appName, appDistDir, setupVersion));
+                    setupProfile(exec.exec, useBuilder ? builder : exeDestPath, profile.name, appName, appDistDir, setupVersion));
             } finally {
                 fs.rmSync(setupConfigPath, { force: true });
             }
@@ -408,7 +413,7 @@ async function run() {
             }
             if (fs.existsSync(bundledPythonPath)) {
                 const launchers = normalizeLaunchers(bundledPythonPath);
-                if (launchers) core.info(`Gave ${launchers} script launchers fixed zip times, so unchanged ones match earlier builds.`);
+                if (launchers) core.info(`Normalized ${launchers} Python script entry points.`);
             }
             const bundledRepoPath = path.join(generatedDataPath, 'apps', appName, 'repo');
             if (localSource) await detachLocalSource(generatedDataPath, appName, bundledRepoPath);
@@ -435,6 +440,12 @@ async function run() {
                 await trimRepo(exec.exec, bundledRepoPath, keepReleases, message => core.info(message));
             }
             const appDataPath = path.join(generatedDataPath, 'apps', appName);
+            const requested = canLaunch && (packageZip || packageUpdate);
+            const portable = requested && supportsPortableLauncher(appDataPath, packageUpdate);
+            if (requested && !portable) {
+                core.warning('This Python client cannot distinguish a portable EXE from an installed launcher. ' +
+                    'Keeping CMD-only archives. Pin pyappify[standalone]==1.0.29b2 to enable the portable EXE.');
+            }
             const portableLauncher = path.join(appDataPath, 'pyappify-launcher.exe');
             const portableMarker = path.join(appDataPath, 'pyappify-portable.json');
             if (portable && packageUpdate) {

@@ -20,10 +20,9 @@ const STORED_EXTENSIONS = new Set([
     '.zip', '.7z', '.gz', '.xz', '.bz2', '.zst', '.whl',
 ]);
 
-function sha256File(filePath) {
+function sha256File(filePath, buffer = Buffer.alloc(1024 * 1024)) {
     const hash = crypto.createHash('sha256');
     const fd = fs.openSync(filePath, 'r');
-    const buffer = Buffer.alloc(1024 * 1024);
     try {
         let read;
         while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, read));
@@ -35,6 +34,7 @@ function sha256File(filePath) {
 
 // { 'python/python.exe': { size, sha256 }, ... } for every file of the app folder, sorted.
 function buildManifest(appDir) {
+    const buffer = Buffer.alloc(1024 * 1024);
     const files = {};
     const walk = (dir, rel) => {
         const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -44,7 +44,7 @@ function buildManifest(appDir) {
             if (entry.name === '__pycache__') continue;
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) walk(full, relPath);
-            else if (entry.isFile()) files[relPath] = { size: fs.statSync(full).size, sha256: sha256File(full) };
+            else if (entry.isFile()) files[relPath] = { size: fs.statSync(full).size, sha256: sha256File(full, buffer) };
         }
     };
     walk(appDir, '');
@@ -168,15 +168,37 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, notes, log
 // Where the app imports a pyappify that applies update packages in a top folder
 // (<name>/data/apps/<name>, PACKAGE_LAYOUT 2, 1.0.28+): 'site-packages', 'working' (its source
 // copied into the app, as ok-script's inline_ok_requirements does) or ''.
+function clientLocation(appDir) {
+    // main.py imports working/pyappify before site-packages when both exist.
+    for (const [source, parent] of [
+        ['working', path.join(appDir, 'working')],
+        ['site-packages', path.join(appDir, 'python', 'Lib', 'site-packages')],
+    ]) {
+        const dir = path.join(parent, 'pyappify');
+        if (fs.existsSync(path.join(dir, '__init__.py')) || fs.existsSync(path.join(dir, 'package_apply.py'))) {
+            return { source, dir };
+        }
+    }
+    return null;
+}
+
 function findPackageUpdateSupport(appDir) {
-    const supports = dir => {
-        const file = path.join(dir, 'pyappify', 'package_apply.py');
-        const match = fs.existsSync(file) && /^PACKAGE_LAYOUT = (\d+)/m.exec(fs.readFileSync(file, 'utf8'));
-        return Boolean(match) && Number(match[1]) >= 2;
-    };
-    if (supports(path.join(appDir, 'python', 'Lib', 'site-packages'))) return 'site-packages';
-    if (supports(path.join(appDir, 'working'))) return 'working';
-    return '';
+    const client = clientLocation(appDir);
+    if (!client) return '';
+    const file = path.join(client.dir, 'package_apply.py');
+    const match = fs.existsSync(file) && /^PACKAGE_LAYOUT = (\d+)/m.exec(fs.readFileSync(file, 'utf8'));
+    return match && Number(match[1]) >= 2 ? client.source : '';
+}
+
+function supportsPortableLauncher(appDir, packageUpdate) {
+    const client = clientLocation(appDir);
+    if (!client) return !packageUpdate;
+    const file = path.join(client.dir, 'package_update.py');
+    if (!fs.existsSync(file)) return false;
+    const code = fs.readFileSync(file, 'utf8');
+    const api = /^PORTABLE_LAUNCHER_API = (\d+)/m.exec(code);
+    // 1.0.29b1 predates the explicit capability.
+    return api ? Number(api[1]) >= 1 : /^def install_portable_launcher\(/m.test(code);
 }
 
 // '' when the app can apply update packages, otherwise why not.
@@ -187,6 +209,7 @@ function checkPackageUpdateSupport(appDir) {
 }
 
 module.exports = {
+    supportsPortableLauncher,
     PACKAGE_FILE,
     buildManifest,
     buildUpdatePackages,

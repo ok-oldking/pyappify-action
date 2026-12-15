@@ -245,6 +245,27 @@ function sitePackagesDirs(pythonDir) {
     ).filter(dir => fs.existsSync(dir));
 }
 
+// Recent distlib stubs resolve <launcher_dir> relative to the EXE, even
+// when the process starts in a different directory. Leave other stubs alone.
+function relocate(buffer, binary) {
+    let start = 0;
+    if (binary) {
+        if (!buffer.includes(Buffer.from('<launcher_dir>\\', 'utf16le'))) return buffer;
+        const zip = buffer.indexOf(Buffer.from('PK\x03\x04', 'latin1'));
+        if (zip < 0) return buffer;
+        start = buffer.lastIndexOf('#!', zip);
+        if (start < 0 || buffer.indexOf(10, start) !== zip - 1) return buffer;
+    } else if (buffer[0] !== 35 || buffer[1] !== 33) return buffer;
+    const end = buffer.indexOf(10, start);
+    if (end < 0 || end - start > 32768) return buffer;
+    const line = buffer.toString('utf8', start, end);
+    const match = /^#!"?(?:[a-z]:[\\/]|\\\\)[^\r\n"]*[\\/](pythonw?\.exe)"?([ \t].*)?\r?$/i.exec(line);
+    if (!match) return buffer;
+    const exe = match[1].toLowerCase();
+    const interpreter = binary ? '<launcher_dir>\\..\\' + exe : '/usr/bin/env ' + exe.slice(0, -4);
+    return Buffer.concat([buffer.subarray(0, start), Buffer.from('#!' + interpreter + (match[2] || '')), buffer.subarray(end)]);
+}
+
 // Fix the zip times of python/Scripts/*.exe launchers and the RECORD lines
 // that hash them. Returns how many launchers changed.
 function normalizeLaunchers(pythonDir) {
@@ -252,13 +273,15 @@ function normalizeLaunchers(pythonDir) {
     if (!fs.existsSync(scriptsDir)) return 0;
     const hashes = new Map();
     for (const name of fs.readdirSync(scriptsDir)) {
-        if (!name.toLowerCase().endsWith('.exe')) continue;
+        const binary = name.toLowerCase().endsWith('.exe');
         const file = path.join(scriptsDir, name);
         if (!fs.statSync(file).isFile()) continue;
         const buffer = fs.readFileSync(file);
-        if (!fixZipTimes(buffer)) continue;
-        fs.writeFileSync(file, buffer);
-        hashes.set(path.resolve(file).toLowerCase(), recordHash(buffer));
+        const fixed = binary && fixZipTimes(buffer);
+        const output = relocate(buffer, binary);
+        if (!fixed && output === buffer) continue;
+        fs.writeFileSync(file, output);
+        hashes.set(path.resolve(file).toLowerCase(), [recordHash(output), String(output.length)]);
     }
     if (!hashes.size) return 0;
     for (const site of sitePackagesDirs(pythonDir)) {
@@ -271,9 +294,9 @@ function normalizeLaunchers(pythonDir) {
                 const parts = line.replace(/\r$/, '').split(',');
                 if (parts.length < 3) return line;
                 const hash = hashes.get(path.resolve(site, parts[0]).toLowerCase());
-                if (!hash || parts[1] === hash) return line;
+                if (!hash || (parts[1] === hash[0] && parts[2] === hash[1])) return line;
                 edited = true;
-                return line.replace(parts[1], hash);
+                return [parts[0], ...hash].join(',') + (line.endsWith('\r') ? '\r' : '');
             });
             if (edited) fs.writeFileSync(record, lines.join('\n'));
         }
@@ -62286,6 +62309,14 @@ const PYTHON_ENVS_TO_CLEAR = [
     'CONDA_DEFAULT_ENV',
 ];
 
+const CLEAR_LAUNCHER = [
+    'PYAPPIFY_EXECUTABLE', 'PYAPPIFY_VERSION', 'PYAPPIFY_PID', 'PYAPPIFY_PACKAGE_DIR',
+    'PYAPPIFY_APP_JSON_PATH', 'PYAPPIFY_UPGRADEABLE', 'PYAPPIFY_PACKAGE_ROOT',
+    'PYAPPIFY_RUN_CMD', 'PYAPPIFY_APP_NAME', 'PYAPPIFY_PYTHON_TEST',
+].map(name => 'set "' + name + '="');
+const CLEAR_UPDATE = ['PYAPPIFY_APP_VERSION', 'PYAPPIFY_APP_STARTING_VERSION', 'PYAPPIFY_UPDATE_NOTE']
+    .map(name => 'set "' + name + '="');
+
 function getProfileValue(profiles, profile, key) {
     if (profile[key] !== undefined && profile[key] !== null && profile[key] !== '') return profile[key];
     const first = profiles[0] || {};
@@ -62424,6 +62455,15 @@ function buildRunCmd({ appName, profileName, scriptRelPath, pythonPath, appVersi
             ')',
         );
     }
+    lines.push(...CLEAR_LAUNCHER);
+    if (!appVersion) {
+        // Only a package updater relaunching this installation can pass restart state.
+        lines.push('if /i not "%PYAPPIFY_RESTART_DIR%"=="' + appBase + '" (',
+            ...CLEAR_UPDATE.map(line => '    ' + line), ')');
+    } else {
+        lines.push(...CLEAR_UPDATE);
+    }
+    lines.push('set "PYAPPIFY_RESTART_DIR="');
     lines.push(...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`));
     if (pythonPath) lines.push(`set "PYTHONPATH=${pythonPath}"`);
     if (appVersion) {
@@ -62486,10 +62526,9 @@ function buildUpdaterCmd({ appName, profileName, runCmdName }) {
         'chcp 65001 >nul',
         'setlocal',
         ...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`),
-        'set "PYAPPIFY_APP_VERSION="',
-        'set "PYAPPIFY_APP_STARTING_VERSION="',
-        'set "PYAPPIFY_VERSION="',
-        'set "PYAPPIFY_EXECUTABLE="',
+        ...CLEAR_LAUNCHER,
+        ...CLEAR_UPDATE,
+        `set "PYAPPIFY_RESTART_DIR=${appBase}"`,
         'set "PYAPPIFY_PACKAGE_ROOT=%~dp0"',
         `set "PYAPPIFY_APP_NAME=${appName}"`,
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
@@ -62514,17 +62553,16 @@ function buildPackageUpdaterCmd({ appName, profileName, runCmdName, inlinedPyapp
         'chcp 65001 >nul',
         'setlocal',
         ...PYTHON_ENVS_TO_CLEAR.map(name => `set "${name}="`),
-        'set "PYAPPIFY_APP_VERSION="',
-        'set "PYAPPIFY_APP_STARTING_VERSION="',
-        'set "PYAPPIFY_VERSION="',
-        'set "PYAPPIFY_EXECUTABLE="',
+        ...CLEAR_LAUNCHER,
+        ...CLEAR_UPDATE,
+        `set "PYAPPIFY_RESTART_DIR=${appBase}"`,
         `set "PYAPPIFY_APP_PROFILE=${profileName}"`,
         'set "PYTHONIOENCODING=utf-8"',
         'set "PYTHONNOUSERSITE=1"',
         ...(inlinedPyappify ? [`set "PYTHONPATH=${appBase}\\working"`] : []),
         // Never start inside working: the update replaces its files.
         `cd /d "${appBase}"`,
-        `"${appBase}\\python\\python.exe" -m pyappify.package_update --run-cmd "%~dp0${runCmdName}" %*`,
+        `"${appBase}\\python\\python.exe" -c "from pyappify.package_update import main; raise SystemExit(main())" --run-cmd "%~dp0${runCmdName}" %*`,
         'if errorlevel 1 pause',
         'exit /b %ERRORLEVEL%',
     ];
@@ -62991,10 +63029,9 @@ const STORED_EXTENSIONS = new Set([
     '.zip', '.7z', '.gz', '.xz', '.bz2', '.zst', '.whl',
 ]);
 
-function sha256File(filePath) {
+function sha256File(filePath, buffer = Buffer.alloc(1024 * 1024)) {
     const hash = crypto.createHash('sha256');
     const fd = fs.openSync(filePath, 'r');
-    const buffer = Buffer.alloc(1024 * 1024);
     try {
         let read;
         while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, read));
@@ -63006,6 +63043,7 @@ function sha256File(filePath) {
 
 // { 'python/python.exe': { size, sha256 }, ... } for every file of the app folder, sorted.
 function buildManifest(appDir) {
+    const buffer = Buffer.alloc(1024 * 1024);
     const files = {};
     const walk = (dir, rel) => {
         const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -63015,7 +63053,7 @@ function buildManifest(appDir) {
             if (entry.name === '__pycache__') continue;
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) walk(full, relPath);
-            else if (entry.isFile()) files[relPath] = { size: fs.statSync(full).size, sha256: sha256File(full) };
+            else if (entry.isFile()) files[relPath] = { size: fs.statSync(full).size, sha256: sha256File(full, buffer) };
         }
     };
     walk(appDir, '');
@@ -63139,15 +63177,37 @@ async function buildUpdatePackages(archiver, { appDir, distDir, meta, notes, log
 // Where the app imports a pyappify that applies update packages in a top folder
 // (<name>/data/apps/<name>, PACKAGE_LAYOUT 2, 1.0.28+): 'site-packages', 'working' (its source
 // copied into the app, as ok-script's inline_ok_requirements does) or ''.
+function clientLocation(appDir) {
+    // main.py imports working/pyappify before site-packages when both exist.
+    for (const [source, parent] of [
+        ['working', path.join(appDir, 'working')],
+        ['site-packages', path.join(appDir, 'python', 'Lib', 'site-packages')],
+    ]) {
+        const dir = path.join(parent, 'pyappify');
+        if (fs.existsSync(path.join(dir, '__init__.py')) || fs.existsSync(path.join(dir, 'package_apply.py'))) {
+            return { source, dir };
+        }
+    }
+    return null;
+}
+
 function findPackageUpdateSupport(appDir) {
-    const supports = dir => {
-        const file = path.join(dir, 'pyappify', 'package_apply.py');
-        const match = fs.existsSync(file) && /^PACKAGE_LAYOUT = (\d+)/m.exec(fs.readFileSync(file, 'utf8'));
-        return Boolean(match) && Number(match[1]) >= 2;
-    };
-    if (supports(path.join(appDir, 'python', 'Lib', 'site-packages'))) return 'site-packages';
-    if (supports(path.join(appDir, 'working'))) return 'working';
-    return '';
+    const client = clientLocation(appDir);
+    if (!client) return '';
+    const file = path.join(client.dir, 'package_apply.py');
+    const match = fs.existsSync(file) && /^PACKAGE_LAYOUT = (\d+)/m.exec(fs.readFileSync(file, 'utf8'));
+    return match && Number(match[1]) >= 2 ? client.source : '';
+}
+
+function supportsPortableLauncher(appDir, packageUpdate) {
+    const client = clientLocation(appDir);
+    if (!client) return !packageUpdate;
+    const file = path.join(client.dir, 'package_update.py');
+    if (!fs.existsSync(file)) return false;
+    const code = fs.readFileSync(file, 'utf8');
+    const api = /^PORTABLE_LAUNCHER_API = (\d+)/m.exec(code);
+    // 1.0.29b1 predates the explicit capability.
+    return api ? Number(api[1]) >= 1 : /^def install_portable_launcher\(/m.test(code);
 }
 
 // '' when the app can apply update packages, otherwise why not.
@@ -63158,6 +63218,7 @@ function checkPackageUpdateSupport(appDir) {
 }
 
 module.exports = {
+    supportsPortableLauncher,
     PACKAGE_FILE,
     buildManifest,
     buildUpdatePackages,
@@ -73475,6 +73536,7 @@ const {
     checkPackageUpdateSupport,
     createPackageMeta,
     findPackageUpdateSupport,
+    supportsPortableLauncher,
     getUpdateConfig,
     githubRepository,
 } = __nccwpck_require__(5810);
@@ -73660,8 +73722,8 @@ async function run() {
         const useGitUrl = core.getBooleanInput('use_git_url');
         const stripPythonInput = core.getBooleanInput('strip_python');
         const packageUpdate = core.getBooleanInput('package_update');
-        if (!buildExeOnly && !buildSetup && !packageZip) {
-            throw new Error('At least one of build_setup or package_zip must be true.');
+        if (!buildExeOnly && !buildSetup && !packageZip && !packageUpdate) {
+            throw new Error('At least one of build_setup, package_zip or package_update must be true.');
         }
         const sevenZip = !buildExeOnly && packageZip && packageFormat === '7z' ? await find7z() : null;
         const setupVersion = getSetupVersion(core.getInput('app_version'));
@@ -73783,9 +73845,13 @@ async function run() {
 
         // The second invocation of a signing build reuses the checkout and EXE.
         // Keep 1.x builds on their original setup and archive paths.
-        const portable = platform === 'win32' && fs.existsSync(path.join(buildDir, 'src-tauri', 'src', 'portable.rs'));
+        const capsPath = path.join(buildDir, 'src-tauri', 'pyappify-capabilities.json');
+        const caps = fs.existsSync(capsPath) ? JSON.parse(fs.readFileSync(capsPath, 'utf8')) : {};
+        const beta1 = pyappifyVersion === 'v2.0.0-beta.1';
+        const useBuilder = platform === 'win32' && (caps.profileBuilder === 1 || beta1);
+        const canLaunch = platform === 'win32' && (caps.portableLauncher === 1 || beta1);
         const builder = path.join(buildDir, 'src-tauri', 'target', 'release', 'pyappify-builder.exe');
-        if (portable && !fs.existsSync(builder)) {
+        if (useBuilder && !fs.existsSync(builder)) {
             await exec.exec('cargo', ['build', '--release', '-p', 'pyappify-builder'], { cwd: path.join(buildDir, 'src-tauri') });
         }
 
@@ -73838,11 +73904,11 @@ async function run() {
             // The launcher reads a pyappify.yml next to its exe before its embedded one.
             const setupConfigPath = path.join(appDistDir, configFile);
             if (localSource) fs.writeFileSync(setupConfigPath, yaml.dump(buildLocalSetupConfig(config, snapshotDir)));
-            else if (portable) fs.copyFileSync(configFile, setupConfigPath);
+            else if (useBuilder) fs.copyFileSync(configFile, setupConfigPath);
             try {
                 // pip's downloads stay in the build folder, which local runs reuse.
                 await withPersistentCache(path.join(buildDir, 'cache'), appDistDir, () =>
-                    setupProfile(exec.exec, portable ? builder : exeDestPath, profile.name, appName, appDistDir, setupVersion));
+                    setupProfile(exec.exec, useBuilder ? builder : exeDestPath, profile.name, appName, appDistDir, setupVersion));
             } finally {
                 fs.rmSync(setupConfigPath, { force: true });
             }
@@ -73862,7 +73928,7 @@ async function run() {
             }
             if (fs.existsSync(bundledPythonPath)) {
                 const launchers = normalizeLaunchers(bundledPythonPath);
-                if (launchers) core.info(`Gave ${launchers} script launchers fixed zip times, so unchanged ones match earlier builds.`);
+                if (launchers) core.info(`Normalized ${launchers} Python script entry points.`);
             }
             const bundledRepoPath = path.join(generatedDataPath, 'apps', appName, 'repo');
             if (localSource) await detachLocalSource(generatedDataPath, appName, bundledRepoPath);
@@ -73889,6 +73955,12 @@ async function run() {
                 await trimRepo(exec.exec, bundledRepoPath, keepReleases, message => core.info(message));
             }
             const appDataPath = path.join(generatedDataPath, 'apps', appName);
+            const requested = canLaunch && (packageZip || packageUpdate);
+            const portable = requested && supportsPortableLauncher(appDataPath, packageUpdate);
+            if (requested && !portable) {
+                core.warning('This Python client cannot distinguish a portable EXE from an installed launcher. ' +
+                    'Keeping CMD-only archives. Pin pyappify[standalone]==1.0.29b2 to enable the portable EXE.');
+            }
             const portableLauncher = path.join(appDataPath, 'pyappify-launcher.exe');
             const portableMarker = path.join(appDataPath, 'pyappify-portable.json');
             if (portable && packageUpdate) {

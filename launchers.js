@@ -64,6 +64,27 @@ function sitePackagesDirs(pythonDir) {
     ).filter(dir => fs.existsSync(dir));
 }
 
+// Recent distlib stubs resolve <launcher_dir> relative to the EXE, even
+// when the process starts in a different directory. Leave other stubs alone.
+function relocate(buffer, binary) {
+    let start = 0;
+    if (binary) {
+        if (!buffer.includes(Buffer.from('<launcher_dir>\\', 'utf16le'))) return buffer;
+        const zip = buffer.indexOf(Buffer.from('PK\x03\x04', 'latin1'));
+        if (zip < 0) return buffer;
+        start = buffer.lastIndexOf('#!', zip);
+        if (start < 0 || buffer.indexOf(10, start) !== zip - 1) return buffer;
+    } else if (buffer[0] !== 35 || buffer[1] !== 33) return buffer;
+    const end = buffer.indexOf(10, start);
+    if (end < 0 || end - start > 32768) return buffer;
+    const line = buffer.toString('utf8', start, end);
+    const match = /^#!"?(?:[a-z]:[\\/]|\\\\)[^\r\n"]*[\\/](pythonw?\.exe)"?([ \t].*)?\r?$/i.exec(line);
+    if (!match) return buffer;
+    const exe = match[1].toLowerCase();
+    const interpreter = binary ? '<launcher_dir>\\..\\' + exe : '/usr/bin/env ' + exe.slice(0, -4);
+    return Buffer.concat([buffer.subarray(0, start), Buffer.from('#!' + interpreter + (match[2] || '')), buffer.subarray(end)]);
+}
+
 // Fix the zip times of python/Scripts/*.exe launchers and the RECORD lines
 // that hash them. Returns how many launchers changed.
 function normalizeLaunchers(pythonDir) {
@@ -71,13 +92,15 @@ function normalizeLaunchers(pythonDir) {
     if (!fs.existsSync(scriptsDir)) return 0;
     const hashes = new Map();
     for (const name of fs.readdirSync(scriptsDir)) {
-        if (!name.toLowerCase().endsWith('.exe')) continue;
+        const binary = name.toLowerCase().endsWith('.exe');
         const file = path.join(scriptsDir, name);
         if (!fs.statSync(file).isFile()) continue;
         const buffer = fs.readFileSync(file);
-        if (!fixZipTimes(buffer)) continue;
-        fs.writeFileSync(file, buffer);
-        hashes.set(path.resolve(file).toLowerCase(), recordHash(buffer));
+        const fixed = binary && fixZipTimes(buffer);
+        const output = relocate(buffer, binary);
+        if (!fixed && output === buffer) continue;
+        fs.writeFileSync(file, output);
+        hashes.set(path.resolve(file).toLowerCase(), [recordHash(output), String(output.length)]);
     }
     if (!hashes.size) return 0;
     for (const site of sitePackagesDirs(pythonDir)) {
@@ -90,9 +113,9 @@ function normalizeLaunchers(pythonDir) {
                 const parts = line.replace(/\r$/, '').split(',');
                 if (parts.length < 3) return line;
                 const hash = hashes.get(path.resolve(site, parts[0]).toLowerCase());
-                if (!hash || parts[1] === hash) return line;
+                if (!hash || (parts[1] === hash[0] && parts[2] === hash[1])) return line;
                 edited = true;
-                return line.replace(parts[1], hash);
+                return [parts[0], ...hash].join(',') + (line.endsWith('\r') ? '\r' : '');
             });
             if (edited) fs.writeFileSync(record, lines.join('\n'));
         }

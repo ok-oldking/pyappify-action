@@ -151,7 +151,7 @@ All inputs are optional.
 | `package_update` | `false` | Build [update packages](#update-packages-without-git-and-pip): a full zip per profile, for updates without git and pip. |
 | `build_exe_only` | `false` | Only build the launcher exe and output its path, so you can code-sign it. Then run the action again in the same job to package with the signed exe. |
 
-At least one of `build_setup` and `package_zip` must be `true`.
+Enable at least one of `build_setup`, `package_zip` or `package_update`.
 
 ### Packaging without a git repo
 
@@ -186,7 +186,19 @@ Zip archives store model weights (`.pth`, `.pt`, `.bin`, `.safetensors`, `.onnx`
 
 ### Portable updates
 
-With `version: v2.0.0-beta.1`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29b1` for this beta so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. Existing EXEs are preserved.
+With `version: v2.0.0-beta.2`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29b2` for this beta so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. When moving from the first beta, pass `previous_hashes` as a list of SHA-256 hashes of known prior app launchers. Later package updates replace a root EXE only when it matches the previous manifest. Custom EXEs are preserved. An incompatible Python client triggers a warning and CMD-only output.
+
+To produce only the full ZIP and update index for each profile, use the following action inputs.
+
+```yaml
+with:
+  version: v2.0.0-beta.2
+  build_setup: false
+  package_zip: false
+  package_update: true
+```
+
+Run `my-app-updater.cmd --repair` to download the full package of the installed version and verify all managed files. Repair replaces edits to managed files. Keep user settings outside the manifest.
 
 The default stable and pinned 1.x builds keep their CMD-only layout. Portable updates use the update window from the [`pyappify` Python package](https://pypi.org/project/pyappify/). For 1.x, add it to your app's requirements:
 
