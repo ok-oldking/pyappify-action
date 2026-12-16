@@ -128,11 +128,11 @@ async function runAction(inputs = {}, cached = true, { updaterReady = false, leg
     }
 }
 
-test('setup defaults to true and creates online and both profile installers', async () => {
+test('setup defaults to true and creates one installer per profile and no online installer', async () => {
     const result = await runAction();
     assert.deepEqual(result.failures, []);
-    assert.equal(result.commands.filter(command => command[2] === 'bundle').length, 3);
-    assert.ok(result.files.includes('demo-win32-online-setup.exe'));
+    assert.equal(result.commands.filter(command => command[2] === 'bundle').length, 2);
+    assert.ok(!result.files.some(file => file.includes('online-setup')));
     assert.ok(result.files.includes('demo-win32-China-setup.exe'));
     assert.ok(result.files.includes('demo-win32-Global-setup.exe'));
 });
@@ -259,7 +259,7 @@ test('writes release notes once from the bundled repo, outside the dist folder',
     assert.equal(shows[0].at(-1), 'v2.0.0-beta.1:CHANGELOG.md');
 });
 
-test('packages local files without a git_url: no online setup, no repo or updater in archives', async () => {
+test('packages local files without a git_url: no repo or updater in archives', async () => {
     const result = await runAction({ package_zip: true, app_version: 'v2.0.0-beta.1' }, true, { updaterReady: true, gitUrl: '' });
     assert.deepEqual(result.failures, []);
     assert.deepEqual(result.warnings, []);
@@ -267,7 +267,6 @@ test('packages local files without a git_url: no online setup, no repo or update
     assert.ok(commandLines.some(line => line.startsWith('git init -q --bare')));
     assert.ok(commandLines.some(line => line.endsWith('tag v2.0.0-beta.1')));
     assert.equal(commandLines.filter(line => line.endsWith('remote remove origin')).length, 2);
-    assert.ok(!result.files.includes('demo-win32-online-setup.exe'));
     assert.ok(result.files.includes('demo-win32-China-setup.exe'));
     assert.ok(result.files.includes('demo-win32-Global-setup.exe'));
     const archive = result.archives['demo-win32-China.zip'];
@@ -290,7 +289,7 @@ test('git_url builds clone as before without a local snapshot', async () => {
     const result = await runAction({ package_zip: true });
     assert.deepEqual(result.failures, []);
     assert.ok(!result.commands.some(command => command.includes('--bare')));
-    assert.ok(result.files.includes('demo-win32-online-setup.exe'));
+    assert.ok(result.files.includes('demo-win32-China-setup.exe'));
 });
 
 test('archives keep the git repo only for their updater', async () => {

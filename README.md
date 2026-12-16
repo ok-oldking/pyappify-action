@@ -97,7 +97,6 @@ Everything is written to `pyappify_dist/`. For an app named `my-app` with `relea
 | File | What it is |
 |---|---|
 | `my-app-win32-release-setup.exe` | **Offline installer** per profile: launcher, Python, venv, dependencies and your app. |
-| `my-app-win32-online-setup.exe` | **Online installer**: the launcher only. Downloads Python, your code and dependencies on first run, and lets the user pick a profile. |
 | `my-app-win32-release.7z` | **Portable archive** per profile (`package_zip: true`). Unpack and run `my-app.cmd`. No installer and no launcher UI. `my-app-updater.cmd` opens the update window ([portable updates](#portable-updates)). |
 
 Every profile gets its own installer and archive, so `debug` also produces `my-app-win32-debug-setup.exe` and `my-app-win32-debug.7z`. With `add_version_name: true`, the tag version is added to the names, e.g. `my-app-win32-release-setup-1.0.0.exe` (or the short commit hash when there is no version tag).
@@ -140,7 +139,7 @@ All inputs are optional.
 | Input | Default | Description |
 |---|---|---|
 | `version` | latest tag | PyAppify launcher version to build, e.g. `v1.2.6`. Pin it for reproducible builds. It must be v1.2.4 or newer. |
-| `build_setup` | `true` | Build the online installer and one offline installer per profile. |
+| `build_setup` | `true` | Build one offline installer per profile. |
 | `package_zip` | `false` | Build a portable archive per profile. Its `.cmd` honors `admin`, `use_pythonw` and `PYTHONPATH`. |
 | `package_zip_updater` | `true` | Add `<name>-updater.cmd` to each archive. Skipped with a warning unless the app depends on `pyappify[standalone]` 1.0.20+. |
 | `strip_python` | `true` | Remove what the app does not run from the bundled Python to make installers and archives smaller: `test`/`tests` folders holding `test_*.py` files (stdlib and site-packages), `idlelib` and `turtledemo`. pip, setuptools, `ensurepip` and headers stay, so updates still work. Set `false` if the app imports a package's tests. |
@@ -162,7 +161,6 @@ The launcher always installs from a git repo. So the action commits these files 
 Compared with a `git_url` build:
 
 - Offline installers are built as usual. They contain only the one-commit repo.
-- The online installer is skipped, since there is no repo for it to download from.
 - Archives contain no repo and no git updater cmd.
 - Installed apps get no git updates. Use [update packages](#update-packages-without-git-and-pip) for archives, or ship a new installer or archive.
 - `keep_releases` is ignored.
@@ -186,13 +184,13 @@ Zip archives store model weights (`.pth`, `.pt`, `.bin`, `.safetensors`, `.onnx`
 
 ### Portable updates
 
-With `version: v2.0.0`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29` so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. When moving from the first beta, pass `previous_hashes` as a list of SHA-256 hashes of known prior app launchers. Later package updates replace a root EXE only when it matches the previous manifest. Custom EXEs are preserved. An incompatible Python client triggers a warning and CMD-only output.
+With `version: v2.0.1`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29` so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. When moving from the first beta, pass `previous_hashes` as a list of SHA-256 hashes of known prior app launchers. Later package updates replace a root EXE only when it matches the previous manifest. Custom EXEs are preserved. An incompatible Python client triggers a warning and CMD-only output.
 
 To produce only the full ZIP and update index for each profile, use the following action inputs.
 
 ```yaml
 with:
-  version: v2.0.0
+  version: v2.0.1
   build_setup: false
   package_zip: false
   package_update: true
@@ -212,7 +210,7 @@ When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged 
 
 ### Update packages (without git and pip)
 
-With `build_setup: true`, `package_update: true`, a portable-capable Windows launcher (e.g. `v2.0.0`) and the matching Python client (e.g. `pyappify==1.0.29`), each profile gets two offline installers.
+With `build_setup: true`, `package_update: true`, a portable-capable Windows launcher (e.g. `v2.0.1`) and the matching Python client (e.g. `pyappify==1.0.29`), each profile gets two offline installers.
 
 | Example with versioned names | Updates |
 |---|---|

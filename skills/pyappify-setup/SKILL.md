@@ -29,7 +29,7 @@ version tag, the 30 most recent commits of the default branch are the versions.
 **Without a git repo**: leave `git_url` out (or set the action input
 `use_git_url: false`) and the action packages the project's local files
 instead. That needs no remote, no push and no tags, but installed apps get no
-updates, there is no online setup and archives get no updater cmd. It needs a
+updates and archives get no updater cmd. It needs a
 PyAppify launcher (`version`) newer than v1.2.7.
 
 Follow the steps in order. Do not ask the user anything you can detect.
@@ -70,7 +70,7 @@ the user can just confirm. Only ask the questions that apply:
 2. **App source** – clone the public git repo at a version tag (default when
    there is a public HTTPS remote; installed apps update from new tags), or
    package the local files (default otherwise: no push or tags needed, but no
-   updates, no online setup and no updater cmd in archives). If the newest
+   updates and no updater cmd in archives). If the newest
    launcher is v1.2.7 or older, say that packaging local files is not available
    yet.
 3. **App name** – English letters, digits, `-`/`_` only (used for exe and file
@@ -122,7 +122,7 @@ Profile keys:
 | Key | Meaning |
 |---|---|
 | `name` | Profile name, English only. Required. |
-| `git_url` | HTTPS repo URL to clone. Its version tags are the versions (else its 30 most recent commits). Set it on the first profile. Omit it (or set the action input `use_git_url: false`) to package the local files instead: no updates, no online setup, no updater cmd in archives. |
+| `git_url` | HTTPS repo URL to clone. Its version tags are the versions (else its 30 most recent commits). Set it on the first profile. Omit it (or set the action input `use_git_url: false`) to package the local files instead: no updates, no updater cmd in archives. |
 | `main_script` | Entry point. Ending in `.py` → run with the venv's Python; otherwise searched in the working dir and the venv's `Scripts`/`bin`. |
 | `requires_python` | Python version, `"3.7"` – `"3.13"`, quoted string. |
 | `requirements` | `requirements.txt`-style file, or a pyproject spec like `"."` or `".[gui,cuda]"`. |
@@ -133,7 +133,7 @@ Profile keys:
 | `show_add_defender` | `true` → launcher offers to add a Windows Defender exclusion. Default `false`. |
 | `extra_files` | List of paths relative to the app directory (often git-ignored data such as model weights, e.g. `["checkpoints"]`) put into the offline installers and archives at the same paths, outside git. The build must find them in the app directory: download them before the build. Updates keep them. Installers are limited to 2 GB, so large data needs `package_zip: true` and `build_setup: false`. |
 
-Windows portable archives with `version: v2.0.0` include an EXE alongside the run CMD. Pin `pyappify[standalone]==1.0.29` in the app when opting in. Older CMD-only installs can add the EXE after a package update by calling `pyappify.install_portable_launcher()` at startup. Clients without portable launcher support keep the CMD-only layout. For just the full ZIP and its index, set `package_update: true`, `build_setup: false` and `package_zip: false`. The package updater supports `--repair` for a full hash check.
+Windows portable archives with `version: v2.0.1` include an EXE alongside the run CMD. Pin `pyappify[standalone]==1.0.29` in the app when opting in. Older CMD-only installs can add the EXE after a package update by calling `pyappify.install_portable_launcher()` at startup. Clients without portable launcher support keep the CMD-only layout. For just the full ZIP and its index, set `package_update: true`, `build_setup: false` and `package_zip: false`. The package updater supports `--repair` for a full hash check.
 
 Rules:
 
@@ -169,7 +169,7 @@ The same inputs drive the GitHub workflow (`with:` entries) and the local build
 
 | Input | Default | Use |
 |---|---|---|
-| `build_setup` | `true` | Build the online setup exe and one offline setup exe per profile. Without a git repo there is no online setup. |
+| `build_setup` | `true` | Build one offline setup exe per profile. |
 | `package_zip` | `false` | Also build a portable archive per profile: app-name folder with the prepared `data` (Python + venv + app) and `<name>.cmd` launcher. Honors `admin` and `use_pythonw`. |
 | `package_zip_updater` | `true` | Add `<name>-updater.cmd` to each archive: opens the pyappify Tk update window (version list with notes, pip mirror, update, restart via `<name>.cmd`). Needs `pyappify[standalone]>=1.0.20` (Python 3.10+) in the app's requirements; skipped with a warning otherwise. Never added when packaging local files. Archives without it also leave out the app's git repo. |
 | `package_update` | `false` | Build update packages (index and full zip) per profile, so archives update without git and pip, also when packaging local files. Needs `pyappify>=1.0.28` in the app's requirements; it downloads only the changed files from the full zip with range requests. The zip is laid out like the portable archive (a `<name>` folder with the cmds and the app under `data/apps/<name>`). Sources go under `update.sources` in `pyappify.yml` (`github` default, `http` with `url`, `mirrorchyan` with `rid`). Upload every `pyappify_dist` file to the release. |

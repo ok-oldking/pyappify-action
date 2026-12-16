@@ -333,9 +333,8 @@ async function run() {
         // Keep 1.x builds on their original setup and archive paths.
         const capsPath = path.join(buildDir, 'src-tauri', 'pyappify-capabilities.json');
         const caps = fs.existsSync(capsPath) ? JSON.parse(fs.readFileSync(capsPath, 'utf8')) : {};
-        const beta1 = pyappifyVersion === 'v2.0.0-beta.1';
-        const useBuilder = platform === 'win32' && (caps.profileBuilder === 1 || beta1);
-        const canLaunch = platform === 'win32' && (caps.portableLauncher === 1 || beta1);
+        const useBuilder = platform === 'win32' && caps.profileBuilder === 1;
+        const canLaunch = platform === 'win32' && caps.portableLauncher === 1;
         const builder = path.join(buildDir, 'src-tauri', 'target', 'release', 'pyappify-builder.exe');
         if (useBuilder && !fs.existsSync(builder)) {
             await exec.exec('cargo', ['build', '--release', '-p', 'pyappify-builder'], { cwd: path.join(buildDir, 'src-tauri') });
@@ -365,24 +364,6 @@ async function run() {
             core.endGroup();
         }
         if (buildSetup) prepareNsisCompression(buildDir);
-        if (buildSetup && localSource) {
-            core.info('Skipping the online installer: without a git repository it has nothing to download.');
-        } else if (buildSetup) {
-            core.startGroup('Creating online installer');
-            await removeIfExists(tauriDataPath);
-            await io.mkdirP(tauriDataPath);
-            await exec.exec('pnpm', ['tauri', 'bundle'], { cwd: buildDir });
-            const nsisDirOnline = path.join(buildDir, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
-            const onlineInstallerFile = fs.readdirSync(nsisDirOnline).find(f => f.endsWith('.exe'));
-            if (!onlineInstallerFile) {
-                throw new Error(`Could not find the generated NSIS installer for the online setup in ${nsisDirOnline}`);
-            }
-            const onlineInstallerName = getInstallerFileName(`${appName}-${platform}-online-setup`, appVersion);
-            const onlineInstallerDest = path.join(distDir, onlineInstallerName);
-            await io.mv(path.join(nsisDirOnline, onlineInstallerFile), onlineInstallerDest);
-            core.info(`Created and moved online installer to ${onlineInstallerDest}`);
-            core.endGroup();
-        }
 
         for (const profile of config.profiles) {
             core.info(`Processing profile: ${profile.name}`);
