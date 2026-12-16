@@ -1,6 +1,6 @@
 {
     "name": "pyappify",
-    "version": "1.0.0",
+    "version": "1.1.11",
     "description": "Build PyAppify Windows launchers, installers and archives for a Python app on your own machine",
     "keywords": [
         "pyappify",
