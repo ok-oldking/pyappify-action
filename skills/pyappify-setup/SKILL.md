@@ -133,7 +133,7 @@ Profile keys:
 | `show_add_defender` | `true` → launcher offers to add a Windows Defender exclusion. Default `false`. |
 | `extra_files` | List of paths relative to the app directory (often git-ignored data such as model weights, e.g. `["checkpoints"]`) put into the offline installers and archives at the same paths, outside git. The build must find them in the app directory: download them before the build. Updates keep them. Installers are limited to 2 GB, so large data needs `package_zip: true` and `build_setup: false`. |
 
-Windows portable archives with `version: v2.0.0-beta.2` include an EXE alongside the run CMD. Pin `pyappify[standalone]==1.0.29b2` in the app when opting in. Older CMD-only installs can add the EXE after a package update by calling `pyappify.install_portable_launcher()` at startup. Unpinned stable builds keep the existing layout. For just the full ZIP and its index, set `package_update: true`, `build_setup: false` and `package_zip: false`. The beta updater supports `--repair` for a full hash check.
+Windows portable archives with `version: v2.0.0` include an EXE alongside the run CMD. Pin `pyappify[standalone]==1.0.29` in the app when opting in. Older CMD-only installs can add the EXE after a package update by calling `pyappify.install_portable_launcher()` at startup. Clients without portable launcher support keep the CMD-only layout. For just the full ZIP and its index, set `package_update: true`, `build_setup: false` and `package_zip: false`. The package updater supports `--repair` for a full hash check.
 
 Rules:
 

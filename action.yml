@@ -14,7 +14,7 @@ inputs:
     default: true
 
   version:
-    description: PyAppify release tag. Defaults to the latest stable tag. Pin v2.0.0-beta.2 and Python client 1.0.29b2 to include a direct launcher in portable packages.
+    description: PyAppify release tag. Defaults to the latest stable tag. Pin v2.0.0 and Python client 1.0.29 to include a direct launcher in portable packages.
     required: false
   
   build_exe_only:
@@ -36,7 +36,7 @@ inputs:
     default: false
 
   package_zip:
-    description: Create one portable archive per profile with Python, the app and a run CMD. The 2.x launcher beta also includes the app EXE.
+    description: Create one portable archive per profile with Python, the app and a run CMD. The 2.x launcher also includes the app EXE.
     required: false
     type: boolean
     default: false

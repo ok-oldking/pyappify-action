@@ -74016,7 +74016,7 @@ async function run() {
             const portable = requested && supportsPortableLauncher(appDataPath, packageUpdate);
             if (requested && !portable) {
                 core.warning('This Python client cannot distinguish a portable EXE from an installed launcher. ' +
-                    'Keeping CMD-only archives. Pin pyappify[standalone]==1.0.29b2 to enable the portable EXE.');
+                    'Keeping CMD-only archives. Pin pyappify[standalone]==1.0.29 to enable the portable EXE.');
             }
             const http = packageUpdate && portable && !!findPackageUpdateSupport(appDataPath);
             const gitData = http ? path.join(distDir, '.git-setup-data') : generatedDataPath;

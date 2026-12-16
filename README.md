@@ -186,13 +186,13 @@ Zip archives store model weights (`.pth`, `.pt`, `.bin`, `.safetensors`, `.onnx`
 
 ### Portable updates
 
-With `version: v2.0.0-beta.2`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29b2` for this beta so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. When moving from the first beta, pass `previous_hashes` as a list of SHA-256 hashes of known prior app launchers. Later package updates replace a root EXE only when it matches the previous manifest. Custom EXEs are preserved. An incompatible Python client triggers a warning and CMD-only output.
+With `version: v2.0.0`, Windows archives and full update ZIPs include `my-app.exe` beside `my-app.cmd`. Either starts the bundled app directly. Pin `pyappify[standalone]==1.0.29` so the Python client keeps using the archive's update backend. If your app supports older CMD-only installations, call `pyappify.install_portable_launcher()` on startup to install the verified EXE after an upgrade. When moving from the first beta, pass `previous_hashes` as a list of SHA-256 hashes of known prior app launchers. Later package updates replace a root EXE only when it matches the previous manifest. Custom EXEs are preserved. An incompatible Python client triggers a warning and CMD-only output.
 
 To produce only the full ZIP and update index for each profile, use the following action inputs.
 
 ```yaml
 with:
-  version: v2.0.0-beta.2
+  version: v2.0.0
   build_setup: false
   package_zip: false
   package_update: true
@@ -212,7 +212,7 @@ When the updater cmd is included, `my-app.cmd` no longer hardcodes the packaged 
 
 ### Update packages (without git and pip)
 
-With `build_setup: true`, `package_update: true`, a portable-capable Windows launcher (e.g. `v2.0.0-beta.2`) and the matching Python client (e.g. `pyappify==1.0.29b2`), each profile gets two offline installers.
+With `build_setup: true`, `package_update: true`, a portable-capable Windows launcher (e.g. `v2.0.0`) and the matching Python client (e.g. `pyappify==1.0.29`), each profile gets two offline installers.
 
 | Example with versioned names | Updates |
 |---|---|
